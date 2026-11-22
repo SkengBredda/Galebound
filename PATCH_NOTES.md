@@ -7,6 +7,92 @@ so the whole history is in one place.
 
 ---
 
+## 0.16.0 – Real fighting stances, and the art opened up for Spine 2D
+*22 November 2026*
+
+Main game. Works with 0.15.1 servers and players (the network protocol
+hasn't changed), so nobody has to update at the same time. Everyone keeps
+the characters they already have.
+
+**Changed: every weapon now has its own fighting stance**
+
+Up to now an attack barely moved the body — the four frames of a swing
+looked almost the same, and every weapon was held the same way. Now each
+of the 18 weapons has six stances of its own, taken from the sprite
+sheets, and the game poses your character into them.
+
+- Standing ready in battle, you hold a proper guard: the katana at chudan,
+  the greatsword resting on the shoulder, gauntlets tucked up like a boxer,
+  the bow low with an arrow nocked.
+- An attack now reads as **guard → wind-up → strike → follow-through**
+  instead of four near-identical frames.
+- Feet move too. The stances set where each foot stands and how far the
+  heel is lifted, so the character shifts weight into a swing.
+- Bows and crossbows actually draw the string back to the face, and guns
+  are shouldered and aimed.
+
+Nothing about damage, range or timing changed. Strikes land in exactly the
+same place as before — there is a test that checks every weapon's every
+attack still lands inside its hit box.
+
+A few attacks keep their old poses on purpose: **spins, dives, stomps,
+kicks, sweeps and rises**, because those strike with the feet or the whole
+body and a hand-led stance fights against them. Bows and guns only use the
+new stances for shots; their close-range pokes stay as they were, or the
+strike landed behind the character.
+
+**Fixed**
+- **Shields no longer cover the character.** The round shield and the
+  greatshield now sit over the body but under the head, so they never hide
+  the face, and they're shaded as the far arm because that's the hand
+  holding them.
+- **Dual pistols point forward.** The pistol art is drawn at an angle
+  across the fist, which the new stances weren't allowing for, so both guns
+  came out twisted about 50 degrees.
+- **Bows are held in the bow hand.** The sprite sheets call the drawing
+  hand the front one; the game always draws a weapon in the front hand, so
+  the two now swap over for bows.
+- **Elbows bend the right way.** When a hand had to come in close to the
+  body — a shouldered crossbow, for instance — the arm could solve itself
+  inside out and shoot up past the head.
+
+**Added: the art can now be opened in Spine 2D**
+
+Galebound has never had any picture files; everything is drawn by code
+while the game runs. Two new tools write it all out as real files.
+
+Run `export-spine.bat` (or `export-spine.sh`) and you get a `spine` folder
+holding:
+
+- A **jointed character** for Spine 2D, masculine and feminine: 21 bones,
+  one picture per body part, and Spine skins for every hairstyle, top,
+  pair of trousers, pair of shoes, hat, cape, face and weapon.
+- **366 animations**, already keyed frame by frame — idle, run, jump, fall,
+  dodge, hurt, talk and climb, plus every weapon's battle stance, idle and
+  all fifteen attacks.
+- **Sprite sheets** for everything else: one per monster (frames across,
+  states down), plus scenery, town props, ground tiles, all item icons and
+  all skill icons. Each sheet has a `.json` beside it saying what is in
+  each square and where.
+- A `check-masculine.png` of frames drawn by the game itself, so the rig
+  can be held up against the real thing. The joints land on the same pixel.
+
+This writes files out only; the game does not read Spine files back. There
+is a `README.txt` in the folder explaining all of it, including how to
+export other skin tones and dye colours.
+
+**For anyone reading the code**
+- `src/stances.rs` is new and holds all 108 stances as plain numbers you
+  can edit by hand. The comments at the top explain the units.
+- `src/charsprite.rs` turns a stance into joint angles by working backwards
+  from where the hands and feet should be.
+- `src/spine_export.rs` and `src/sheet_export.rs` are the two export tools.
+  They are test-only, so they add nothing to the built game.
+- `preview-poses.bat` now also draws `stance_preview.png`, every weapon in
+  every stance.
+
+---
+
 ## 0.15.1 – Everyone's effects, and options to hide them
 *6 November 2026*
 

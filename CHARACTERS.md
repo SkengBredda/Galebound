@@ -3,11 +3,35 @@
 This guide is for changing how characters stand, run and fight. You don't
 need to know much Rust: a pose is a list of angles, and you change numbers.
 
+## Two places poses come from
+
+- **Fighting stances** (`src/stances.rs`) cover the battle stance and the
+  ground attacks of each of the 18 weapons. A stance says *where the body
+  is* - hips this high, front foot there, weapon hand up there - and the
+  game folds the arms and legs until they reach those spots. They came
+  from the weapon sprite sheets, so each weapon guards and swings in its
+  own way.
+- **The animation book** (`src/poses.rs`) covers everything else: standing,
+  talking, running, jumping, climbing, getting hurt, and the attacks that
+  leave the ground or strike with a leg. A pose here is a list of angles.
+
+If a weapon has a stance for a frame it wins; otherwise the animation book
+is used. `attack_stances` in `src/charsprite.rs` says which stance each
+frame of an attack uses, and `stance_set` says which six stances a weapon
+has.
+
+To see them, run `preview-poses.bat`, or
+`cargo test -p galebound stance_preview -- --ignored`, which writes
+`stance_preview.png` with every weapon on its own row and
+`stance_preview.txt` saying what each square is.
+
 ## Where things are
 
 | What you want to change | File |
 |---|---|
-| Any pose or animation (idle, battle stance, run, jump, every attack) | `src/poses.rs` |
+| A weapon's guard, wind-up or strike | `src/stances.rs` |
+| Which stance an attack frame uses | `attack_stances` in `src/charsprite.rs` |
+| Any other pose or animation (idle, run, jump, kicks, air attacks) | `src/poses.rs` |
 | How long the battle stance lasts after a fight | `BATTLE_STANCE_SECONDS` at the top of `src/poses.rs` |
 | Where an attack hits, how hard, how fast | `core/src/classes.rs` (`attack_def_raw`) |
 | Which pose each class uses for each attack | `motion_for` near the top of `src/charsprite.rs` |

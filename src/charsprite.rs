@@ -19,6 +19,7 @@
 use crate::pixel::{from3, light, mix, rgb, shadow, Canvas, Px, INK};
 use galebound_core::appearance::{Appearance, DYES, HAIR_COLORS, SKIN_TONES};
 use crate::poses::{pose_for, Limb, Plant, Pose, SwooshAt};
+use crate::stances::{self as st, Hand, Stance};
 use galebound_core::classes::{AttackKind, ClassId, Weapon};
 
 pub const SIZE: i32 = 96;
@@ -219,7 +220,7 @@ fn build_arm(sh: P2, lean: f32, arm: Limb) -> Arm {
 fn build_rig(p: &Pose, fem: bool) -> Rig {
     // Legs relative to a pelvis at the origin, then plant on the ground.
     let fl0 = build_leg((1.2, 0.0), p.front_leg, p.front_foot);
-    let bl0 = build_leg((-1.2, 0.0), p.back_leg, None);
+    let bl0 = build_leg((-1.2, 0.0), p.back_leg, p.back_foot);
     let ground = FEET_Y as f32;
     // Lowest point of a leg: the sole, or the knee when kneeling.
     let drop_of = |l: &Leg| (l.ankle.1 + ANKLE_H * (l.foot_deg.to_radians().cos()).max(0.3)).max(l.knee.1 + 2.5);
@@ -277,9 +278,363 @@ fn apply_aim(mut p: Pose, fem: bool) -> Pose {
     p
 }
 
-/// The finished pose for a frame: the animation book's pose, with any aim applied.
+// =================================================================== fighting stances
+//
+// `stances.rs` says where the body should BE at each moment of an attack:
+// hips this high, front foot there, weapon hand up there. The code below
+// turns that into the joint angles this file draws from, by folding each
+// limb until it reaches the spot it was given. An arm too short to reach
+// simply straightens and points at it, which is what makes the same
+// stances work on a character built to different proportions.
+
+/// Sprite pixels per pixel of the drawing the stances were written against.
+const ST: f32 = 0.205;
+/// Where that drawing's own shoulders sat: how far forward of the hips and
+/// how far above them. Hand positions are kept relative to these, because
+/// this sprite's shoulders sit lower on a shorter body - measured from the
+/// ground instead, every guard would end up around the character's chin.
+const DRAWN_SH: [(f32, f32); 2] = [(-28.0, 99.0), (15.0, 100.0)];
+
+/// The angle of a line, the way poses measure it: 0 straight down, 90 forward.
+fn deg_of(v: P2) -> f32 {
+    v.0.atan2(v.1).to_degrees()
+}
+/// Keep an angle in -180..180 so a fold never comes out as "350 degrees".
+fn wrap(d: f32) -> f32 {
+    let d = d % 360.0;
+    if d > 180.0 {
+        d - 360.0
+    } else if d < -180.0 {
+        d + 360.0
+    } else {
+        d
+    }
+}
+
+/// Both ways a two-bone limb hanging off `root` can fold to put its tip on
+/// `target`: each is (angle of the first bone, angle of the second, where
+/// the middle joint lands). Out of reach, it straightens and points there.
+fn folds(root: P2, target: P2, l1: f32, l2: f32) -> [(f32, f32, P2); 2] {
+    let (dx, dy) = (target.0 - root.0, target.1 - root.1);
+    let raw = (dx * dx + dy * dy).sqrt().max(0.001);
+    let d = raw.clamp((l1 - l2).abs() + 0.01, l1 + l2 - 0.01);
+    let (ux, uy) = (dx / raw, dy / raw);
+    let x = (l1 * l1 - l2 * l2 + d * d) / (2.0 * d);
+    let h = (l1 * l1 - x * x).max(0.0).sqrt();
+    let tip = (root.0 + ux * d, root.1 + uy * d);
+    [(ux * x - uy * h, uy * x + ux * h), (ux * x + uy * h, uy * x - ux * h)].map(|(jx, jy)| {
+        let joint = (root.0 + jx, root.1 + jy);
+        (deg_of((jx, jy)), deg_of((tip.0 - joint.0, tip.1 - joint.1)), joint)
+    })
+}
+
+/// Fold a leg so the ankle lands on `target`, knee forward (the only way a
+/// knee goes).
+fn fold_leg(hip: P2, target: P2) -> Limb {
+    let o = folds(hip, target, THIGH, SHIN);
+    let (a1, a2, _) = if o[0].2 .0 >= o[1].2 .0 { o[0] } else { o[1] };
+    // the same limits the drawing uses, so the pose never asks for a fold
+    // the body cannot make
+    Limb { swing: a1, bend: wrap(a1 - a2).clamp(0.0, 160.0) }
+}
+
+/// Fold an arm so the hand lands on `target`. The elbow goes behind the arm
+/// unless `hint` pulls it somewhere else (drawing a bow, mainly).
+fn fold_arm(sh: P2, target: P2, lean: f32, hint: Option<P2>) -> Limb {
+    let o = folds(sh, target, UPPER, FORE);
+    let (a1, a2, _) = match hint {
+        Some(h) => {
+            let far = |j: P2| (j.0 - h.0).powi(2) + (j.1 - h.1).powi(2);
+            if far(o[0].2) <= far(o[1].2) {
+                o[0]
+            } else {
+                o[1]
+            }
+        }
+        None => {
+            // The two answers put the elbow on opposite sides. Only one of
+            // them bends the elbow the way a real arm bends, so take that
+            // one; if they both look the same, keep the elbow further back.
+            let right_way = |o: &(f32, f32, P2)| wrap(o.1 - o.0) >= 0.0;
+            if right_way(&o[0]) == right_way(&o[1]) {
+                if o[0].2 .0 <= o[1].2 .0 {
+                    o[0]
+                } else {
+                    o[1]
+                }
+            } else if right_way(&o[0]) {
+                o[0]
+            } else {
+                o[1]
+            }
+        }
+    };
+    Limb { swing: a1 - lean, bend: wrap(a2 - a1).clamp(0.0, 165.0) }
+}
+
+/// Which six stances a weapon uses. Novice weapons borrow the sword's.
+fn stance_set(w: Weapon) -> &'static [Stance; 6] {
+    match w {
+        Weapon::Club | Weapon::Stick | Weapon::WoodSword | Weapon::SwordShield => &st::SWORD_SHIELD,
+        Weapon::Greatsword => &st::GREATSWORD,
+        Weapon::Greatshield => &st::GREATSHIELD,
+        Weapon::TwinDaggers => &st::TWIN_DAGGERS,
+        Weapon::Katana => &st::KATANA,
+        Weapon::Kusarigama => &st::KUSARIGAMA,
+        Weapon::Gauntlets => &st::GAUNTLETS,
+        Weapon::Nunchucks => &st::NUNCHUCKS,
+        Weapon::WarStaff => &st::WAR_STAFF,
+        Weapon::Bow => &st::BOW,
+        Weapon::Crossbow => &st::CROSSBOW,
+        Weapon::Greatbow => &st::GREATBOW,
+        Weapon::CosmicOrbs => &st::COSMIC_ORBS,
+        Weapon::Cards => &st::DECK_OF_CARDS,
+        Weapon::Staff => &st::MAGE_STAFF,
+        Weapon::HandCannon => &st::HAND_CANNON,
+        Weapon::OmniRifle => &st::OMNI_RIFLE,
+        Weapon::DualPistols => &st::DUAL_PISTOLS,
+    }
+}
+
+/// Which stance each of an attack's four frames uses. `None` means this
+/// motion is better off with the animation book's own pose (spins, dives,
+/// kicks and other moves the sprite sheets never covered).
+fn attack_stances(w: Weapon, m: Motion) -> Option<[usize; 4]> {
+    use Motion::*;
+    // Sweeps, kicks and stomps strike with the leg, and spins and dives
+    // leave the ground: the sprite sheets never covered those, and the
+    // animation book already aims them at their hitboxes.
+    if matches!(m, Spin | Spike | Dive | Rise | Stomp | Kick | Sweep) {
+        return None;
+    }
+    let poke = matches!(m, Thrust | Cast | Shoot | Throw);
+    // A bow or a gun only has aiming stances, so its melee pokes and
+    // bashes stay with the animation book.
+    if matches!(w, Weapon::Bow | Weapon::Greatbow | Weapon::Crossbow | Weapon::HandCannon | Weapon::OmniRifle | Weapon::DualPistols) && !poke {
+        return None;
+    }
+    let down = m == Slam;
+    Some(match w {
+        Weapon::Club | Weapon::Stick | Weapon::WoodSword | Weapon::SwordShield => {
+            if poke {
+                [0, 4, 4, 0] // guard, thrust, thrust, guard
+            } else {
+                [1, 2, 3, 0] // wind up, slash, follow through, guard
+            }
+        }
+        Weapon::Greatsword | Weapon::Katana => {
+            if poke {
+                [4, 5, 5, 0]
+            } else {
+                [1, 2, 3, 0]
+            }
+        }
+        Weapon::Greatshield => {
+            if down || m == Uppercut {
+                [4, 5, 5, 0] // raise the shield and slam it down
+            } else {
+                [2, 3, 3, 0] // wind up and bash
+            }
+        }
+        Weapon::TwinDaggers => {
+            if down {
+                [1, 4, 4, 0] // overhand stab
+            } else {
+                [1, 2, 2, 0] // lunging stab
+            }
+        }
+        Weapon::Kusarigama => {
+            if poke {
+                [1, 2, 3, 0] // spin the weight and throw it
+            } else {
+                [0, 4, 5, 0] // strike with the blade
+            }
+        }
+        Weapon::Gauntlets => match m {
+            // The lead hand throws the jab in the sheets, but this sprite
+            // strikes with its near fist, so the near-fist punches are the
+            // ones to use; a flurry alternates the two.
+            Jab => [0, 2, 2, 0],
+            Flurry => [0, 2, 1, 0],
+            Uppercut => [0, 4, 4, 0],
+            Slam => [0, 3, 3, 0], // body hook
+            _ => [0, 2, 2, 0],
+        },
+        Weapon::Nunchucks => [1, 2, 3, 0],
+        Weapon::WarStaff => {
+            if poke {
+                [0, 3, 3, 0] // thrust
+            } else {
+                [1, 2, 2, 0] // overhead strike
+            }
+        }
+        Weapon::CosmicOrbs => {
+            if down {
+                [3, 4, 4, 0] // raise the orbs and slam them down
+            } else {
+                [1, 2, 2, 0] // gather and push
+            }
+        }
+        Weapon::Cards => [2, 3, 3, 0],
+        Weapon::Staff => {
+            if down {
+                [4, 5, 5, 0] // invoke, then strike the ground
+            } else {
+                [1, 2, 2, 0] // channel and cast
+            }
+        }
+        Weapon::Bow | Weapon::Greatbow | Weapon::HandCannon => [1, 2, 3, 4],
+        Weapon::Crossbow | Weapon::OmniRifle | Weapon::DualPistols => [1, 2, 3, 1],
+    })
+}
+
+/// The stance for this frame, if the weapon has one for it.
+/// A bow is held in the bow hand and drawn with the other one. The sprite
+/// sheets call the drawing hand the front one, but the game always draws
+/// the weapon in the front hand, so the two swap over for bows.
+fn posed(w: Weapon, s: &Stance) -> Stance {
+    if matches!(w, Weapon::Bow | Weapon::Greatbow) {
+        // Hand spots are measured from the shoulder they hang off, and the
+        // two shoulders sit in different places, so moving a hand to the
+        // other arm means measuring it from the other shoulder.
+        let swap = |h: Hand, from: (f32, f32), to: (f32, f32)| match h {
+            Hand::At(x, y) => Hand::At(x + to.0 - from.0, y + to.1 - from.1),
+            other => other,
+        };
+        Stance {
+            front_hand: swap(s.back_hand, DRAWN_SH[1], DRAWN_SH[0]),
+            back_hand: swap(s.front_hand, DRAWN_SH[0], DRAWN_SH[1]),
+            elbow: None,
+            ..*s
+        }
+    } else {
+        *s
+    }
+}
+
+fn stance_for(w: Weapon, anim: Anim, frame: u8) -> Option<Stance> {
+    let set = stance_set(w);
+    match anim {
+        Anim::Battle => Some(posed(w, &set[0])),
+        Anim::Attack(m) => attack_stances(w, m).map(|f| posed(w, &set[f[frame as usize % 4] % 6])),
+        _ => None,
+    }
+}
+
+/// Turn a stance into a pose: fold the legs so the feet land where the
+/// stance puts them, then the arms so the hands do.
+/// A few weapons are drawn turned away from the hand that holds them:
+/// a pistol's barrel sits across the fist rather than along it. A stance
+/// says where the weapon itself points, so that turn is added back on.
+fn draw_turn(w: Weapon) -> f32 {
+    match w {
+        Weapon::DualPistols => 50.0,
+        _ => 0.0,
+    }
+}
+
+fn stance_pose(w: Weapon, s: &Stance, base: &Pose, fem: bool) -> Pose {
+    let lean = s.lean + s.bend * 0.5;
+    // Legs. The ankle sits a little above the sole, so take the foot's spot
+    // on the ground and lift it by the ankle's own height.
+    // A lifted heel swings the ankle up and forward over the ball of the
+    // foot, which is why the heel angle comes into where the ankle sits.
+    let sole = ANKLE_H / ST; // the ankle's height above the sole, in stance pixels
+    let leg = |foot: (f32, f32, f32), hip_x: f32| {
+        let (sn, cs) = foot.2.to_radians().sin_cos();
+        let ankle = (foot.0 + 30.0 - 30.0 * cs + sole * sn, foot.1 + 30.0 * sn + sole * cs);
+        let target = ((ankle.0 - s.dx) * ST - hip_x, (s.h - ankle.1) * ST);
+        fold_leg((hip_x, 0.0), target)
+    };
+    let mut p = Pose {
+        lean,
+        lift: 0.0,
+        plant: Plant::Lowest,
+        front_leg: leg(s.front_foot, 1.2),
+        back_leg: leg(s.back_foot, -1.2),
+        front_foot: Some(s.front_foot.2),
+        back_foot: Some(s.back_foot.2),
+        ..*base
+    };
+    // Arms. Where the hands go is measured from the ground between the
+    // feet, so the body has to be planted first.
+    let r = build_rig(&p, fem);
+    let ground = FEET_Y as f32;
+    let at = |x: f32, y: f32| (FEET_X as f32 + x * ST, ground - y * ST);
+    // The weapon points out of the front hand at angle `a` (0 = forward).
+    let along = |a: f32, d: f32, perp: f32| {
+        let (sn, cs) = a.to_radians().sin_cos();
+        (d * cs + perp * sn, -d * sn + perp * cs)
+    };
+    let fixed = |h: Hand, sh: P2, drawn: (f32, f32)| match h {
+        Hand::At(x, y) => Some((sh.0 + (x - s.dx - drawn.0) * ST, sh.1 - (y - s.h - drawn.1) * ST)),
+        Hand::Reach(ang, f) => Some(add(sh, dir(90.0 + ang), (UPPER + FORE) * f)),
+        _ => None,
+    };
+    let (front, back) = match (fixed(s.front_hand, r.fa.sh, DRAWN_SH[0]), fixed(s.back_hand, r.ba.sh, DRAWN_SH[1])) {
+        (Some(f), Some(b)) => (f, b),
+        // One hand holds the weapon and the other joins it further along.
+        (Some(f), None) => {
+            let d = match s.back_hand {
+                Hand::Grip(d, perp) => along(s.a, d, perp),
+                _ => along(s.a, -18.0, 0.0),
+            };
+            (f, (f.0 + d.0 * ST, f.1 + d.1 * ST))
+        }
+        (None, Some(b)) => {
+            let d = match s.front_hand {
+                Hand::Grip(d, perp) => along(s.a, d, perp),
+                _ => along(s.a, -18.0, 0.0), // on the bowstring
+            };
+            ((b.0 + d.0 * ST, b.1 + d.1 * ST), b)
+        }
+        (None, None) => (r.fa.hand, r.ba.hand),
+    };
+    p.front_arm = fold_arm(r.fa.sh, front, lean, s.elbow.map(|(x, y)| at(x, y)));
+    p.back_arm = fold_arm(r.ba.sh, back, lean, None);
+    // The weapon's angle is stored against the forearm, so work out where
+    // the forearm ended up and take the difference.
+    let r = build_rig(&p, fem);
+    p.weapon = wrap(90.0 + s.a - r.fa.fore_deg + draw_turn(w));
+    p.back_weapon = wrap(90.0 + s.a2 - r.ba.fore_deg + draw_turn(w));
+    p.aim = None;
+    p
+}
+
+/// Swing a stance's weapon arm a little toward the spot the attack is
+/// supposed to hit, so a strike always lands in its own hitbox. Only a
+/// nudge: the stance keeps its shape.
+fn nudge_to_aim(mut p: Pose, aim: P2, fem: bool, most: f32) -> Pose {
+    let r = build_rig(&p, fem);
+    let target = world_to_sprite(aim);
+    let want = deg_of((target.0 - r.fa.sh.0, target.1 - r.fa.sh.1));
+    let now = deg_of((r.fa.hand.0 - r.fa.sh.0, r.fa.hand.1 - r.fa.sh.1));
+    p.front_arm.swing += wrap(want - now).clamp(-most, most);
+    p
+}
+
+/// The finished pose for a frame: a fighting stance where the weapon has
+/// one, otherwise the animation book's pose, with any aim applied.
 fn final_pose(look: &Appearance, weapon: Option<Weapon>, anim: Anim, frame: u8) -> Pose {
-    apply_aim(pose_for(anim, frame % anim.frames(), weapon), look.feminine())
+    let frame = frame % anim.frames();
+    let base = pose_for(anim, frame, weapon);
+    let p = match weapon.and_then(|w| stance_for(w, anim, frame).map(|s| (w, s))) {
+        Some((w, s)) => {
+            let mut p = stance_pose(w, &s, &base, look.feminine());
+            if anim == Anim::Battle {
+                p.lift = [0.0, -0.4, -0.8, -0.4][frame as usize % 4]; // breathing
+            }
+            // the frame that connects: line the strike up with its hitbox
+            if frame == 1 {
+                if let Some(aim) = base.aim {
+                    p = nudge_to_aim(p, aim, look.feminine(), 20.0);
+                }
+            }
+            p
+        }
+        None => base,
+    };
+    apply_aim(p, look.feminine())
 }
 
 // =================================================================== palette
@@ -447,6 +802,20 @@ pub fn render(look: &Appearance, weapon: Option<Weapon>, anim: Anim, frame: u8) 
     if let Some(c) = draw_skirt(&look, &pal, &r) {
         stamp(&mut out, c, 0.0);
     }
+    // 6b. Shield on the far arm: over the body so it can be seen, but
+    // under the head so it never covers the face.
+    if weapon == Some(Weapon::SwordShield) {
+        let mut c = new();
+        let h = r.ba.hand;
+        shield(&mut c, (h.0 + 2.0, h.1 - 1.0));
+        stamp(&mut out, c, 0.10);
+    }
+    if weapon == Some(Weapon::Greatshield) {
+        let mut c = new();
+        let h = r.ba.hand;
+        greatshield(&mut c, (h.0 + 3.0, h.1 - 2.0));
+        stamp(&mut out, c, 0.10);
+    }
     // 7. Head + hair (one outline), then the face
     {
         let mut c = new();
@@ -461,19 +830,6 @@ pub fn render(look: &Appearance, weapon: Option<Weapon>, anim: Anim, frame: u8) 
         stamp(&mut out, c, 0.0);
         draw_face(&mut out, &pal, look.face, r.head, &p);
         hair_shine(&mut out, &look, &pal, r.head);
-    }
-    // 8. Shield on the back arm sits in front of the body
-    if weapon == Some(Weapon::SwordShield) {
-        let mut c = new();
-        let h = r.ba.hand;
-        shield(&mut c, (h.0 + 2.0, h.1 - 1.0));
-        stamp(&mut out, c, 0.0);
-    }
-    if weapon == Some(Weapon::Greatshield) {
-        let mut c = new();
-        let h = r.ba.hand;
-        greatshield(&mut c, (h.0 + 3.0, h.1 - 2.0));
-        stamp(&mut out, c, 0.0);
     }
     // 9. Front arm + weapon
     {
@@ -1845,9 +2201,14 @@ mod tests {
     use galebound_core::appearance::SLOTS;
     use galebound_core::classes::EVERY_CLASS;
 
+    const MOTIONS: [Motion; 15] = [
+        Motion::Jab, Motion::Thrust, Motion::Sweep, Motion::Uppercut, Motion::Spin, Motion::Spike, Motion::Slam, Motion::Kick,
+        Motion::Cast, Motion::Shoot, Motion::Dive, Motion::Rise, Motion::Throw, Motion::Stomp, Motion::Flurry,
+    ];
+
     fn all_anims() -> Vec<Anim> {
         let mut v = vec![Anim::Idle, Anim::Battle, Anim::Run, Anim::JumpUp, Anim::Fall, Anim::Dodge, Anim::Hurt, Anim::Dead, Anim::Talk];
-        for m in [Motion::Jab, Motion::Thrust, Motion::Sweep, Motion::Uppercut, Motion::Spin, Motion::Spike, Motion::Slam, Motion::Kick, Motion::Cast, Motion::Shoot, Motion::Dive, Motion::Rise, Motion::Throw, Motion::Stomp, Motion::Flurry] {
+        for m in MOTIONS {
             v.push(Anim::Attack(m));
         }
         v
@@ -1900,6 +2261,49 @@ mod tests {
                             assert!(bb.0 > 0 && bb.1 > 0 && bb.2 < SIZE - 1 && bb.3 < HEIGHT - 1, "hat {} back {} {:?} f{} touches edge {:?}", h, b, a, f, bb);
                         }
                     }
+                }
+            }
+        }
+    }
+
+    /// Every weapon that has one, for the stance tests below.
+    const STANCE_WEAPONS: [Weapon; 18] = [
+        Weapon::SwordShield, Weapon::Greatsword, Weapon::Greatshield, Weapon::TwinDaggers, Weapon::Katana, Weapon::Kusarigama,
+        Weapon::Gauntlets, Weapon::Nunchucks, Weapon::WarStaff, Weapon::Bow, Weapon::Crossbow, Weapon::Greatbow,
+        Weapon::CosmicOrbs, Weapon::Cards, Weapon::Staff, Weapon::HandCannon, Weapon::OmniRifle, Weapon::DualPistols,
+    ];
+
+    /// Every stance folds into joints that bend the way a body does.
+    #[test]
+    fn stances_bend_the_right_way() {
+        for w in STANCE_WEAPONS {
+            for (i, s) in stance_set(w).iter().enumerate() {
+                for &fem in &[false, true] {
+                    let p = stance_pose(w, &posed(w, s), &crate::poses::STAND, fem);
+                    for (what, l) in [("knee", p.front_leg), ("back knee", p.back_leg)] {
+                        assert!(l.bend >= 0.0 && l.bend <= 160.0, "{:?} stance {} ({}): {} bends {}", w, i, s.name, what, l.bend);
+                    }
+                    for (what, l) in [("elbow", p.front_arm), ("back elbow", p.back_arm)] {
+                        assert!(l.bend >= 0.0 && l.bend <= 165.0, "{:?} stance {} ({}): {} bends {}", w, i, s.name, what, l.bend);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Fighting stances stand on the ground, not above or through it.
+    #[test]
+    fn stances_stand_on_the_ground() {
+        for w in STANCE_WEAPONS {
+            for a in std::iter::once(Anim::Battle).chain(MOTIONS.iter().map(|&m| Anim::Attack(m))) {
+                for f in 0..a.frames() {
+                    if stance_for(w, a, f).is_none() {
+                        continue;
+                    }
+                    let p = final_pose(&Appearance::default(), Some(w), a, f);
+                    let r = build_rig(&p, false);
+                    let lowest = r.fl.ankle.1.max(r.bl.ankle.1) + ANKLE_H;
+                    assert!((lowest - FEET_Y as f32).abs() < 2.5 + p.lift.abs(), "{:?} {:?} f{}: lowest foot at {} but the ground is {}", w, a, f, lowest, FEET_Y);
                 }
             }
         }
@@ -2036,6 +2440,87 @@ mod sheet {
     ///
     /// Attack cells show the real hitbox: red = where the attack hits.
     /// A good pose has the weapon, fist or foot inside the red box.
+    /// Draws stance_preview.png: every weapon's guard and attack frames,
+    /// one weapon per row. Run with
+    /// `cargo test -p galebound stance_preview -- --ignored`.
+    #[test]
+    #[ignore]
+    fn stance_preview() {
+        let path = std::env::var("GB_PREVIEW").unwrap_or("stance_preview.png".into());
+        const STANCE_WEAPONS: [Weapon; 18] = [
+            Weapon::SwordShield, Weapon::Greatsword, Weapon::Greatshield, Weapon::TwinDaggers, Weapon::Katana, Weapon::Kusarigama,
+            Weapon::Gauntlets, Weapon::Nunchucks, Weapon::WarStaff, Weapon::Bow, Weapon::Crossbow, Weapon::Greatbow,
+            Weapon::CosmicOrbs, Weapon::Cards, Weapon::Staff, Weapon::HandCannon, Weapon::OmniRifle, Weapon::DualPistols,
+        ];
+        let look = Appearance { body: 0, hair: 6, hair_color: 5, face: 0, top: 6, top_dye: 1, bottom: 1, bottom_dye: 4, shoes: 0, skin: 2, ..Default::default() };
+        let (cw, ch, scale) = (112i32, 108i32, 2i32);
+        let feet_x = 46i32;
+        let melee = [Motion::Jab, Motion::Thrust, Motion::Slam, Motion::Uppercut];
+        let ranged = [Motion::Shoot, Motion::Cast, Motion::Throw, Motion::Slam];
+        let cols = 9;
+        let rows = STANCE_WEAPONS.len();
+        let (w, h) = (cw * cols, ch * rows as i32);
+        let mut img = vec![0u8; (w * h * 4) as usize];
+        let mut legend = String::new();
+        for (r, &weapon) in STANCE_WEAPONS.iter().enumerate() {
+            let shots: Vec<(Anim, u8)> = {
+                let m = if stance_for(weapon, Anim::Attack(Motion::Jab), 1).is_some() { melee } else { ranged };
+                let mut v = vec![(Anim::Battle, 0u8)];
+                v.extend((0..4).map(|f| (Anim::Attack(m[0]), f)));
+                v.extend(m[1..].iter().map(|&x| (Anim::Attack(x), 1)));
+                v
+            };
+            legend.push_str(&format!("row {}: {:?} - ", r + 1, weapon));
+            for (c, &(anim, frame)) in shots.iter().enumerate() {
+                let (ox, oy) = (c as i32 * cw, r as i32 * ch);
+                for y in 0..ch {
+                    for x in 0..cw {
+                        let even = (x / 8 + y / 8) % 2 == 0;
+                        let mut bg: Px = if even { [214, 228, 240, 255] } else { [200, 216, 232, 255] };
+                        if c > 0 {
+                            bg = shadow(bg, 0.05);
+                        }
+                        if x == cw - 1 || y == ch - 1 {
+                            bg = [150, 160, 180, 255];
+                        }
+                        if y == FEET_Y {
+                            bg = [120, 150, 170, 255];
+                        }
+                        let k = (((oy + y) * w + ox + x) * 4) as usize;
+                        img[k..k + 4].copy_from_slice(&bg);
+                    }
+                }
+                let name = stance_for(weapon, anim, frame).map(|s| s.name).unwrap_or("animation book");
+                legend.push_str(&format!("{}{}", if c > 0 { ", " } else { "" }, name));
+                let sprite = render(&look, Some(weapon), anim, frame);
+                let shift = feet_x - FEET_X;
+                for y in 0..sprite.h.min(ch - 1) {
+                    for x in 0..sprite.w {
+                        let p = sprite.get(x, y);
+                        let (dx, dy) = (x + shift, y);
+                        if p[3] > 0 && dx >= 0 && dx < cw - 1 && dy < ch - 1 {
+                            let k = (((oy + dy) * w + ox + dx) * 4) as usize;
+                            img[k..k + 4].copy_from_slice(&p);
+                        }
+                    }
+                }
+            }
+            legend.push('\n');
+        }
+        let (sw, sh) = (w * scale, h * scale);
+        let mut big = vec![0u8; (sw * sh * 4) as usize];
+        for y in 0..sh {
+            for x in 0..sw {
+                let s = (((y / scale) * w + x / scale) * 4) as usize;
+                let d = ((y * sw + x) * 4) as usize;
+                big[d..d + 4].copy_from_slice(&img[s..s + 4]);
+            }
+        }
+        std::fs::write(&path, crate::pixel::png_rgba(sw as u32, sh as u32, &big)).unwrap();
+        std::fs::write(path.replace(".png", ".txt"), legend).unwrap();
+        println!("wrote {}", path);
+    }
+
     #[test]
     #[ignore]
     fn pose_preview() {
@@ -2218,3 +2703,8 @@ mod sheet {
     }
 }
 
+
+
+#[cfg(test)]
+#[path = "spine_export.rs"]
+mod spine_export;

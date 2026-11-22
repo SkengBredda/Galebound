@@ -129,6 +129,8 @@ pub struct Pose {
     pub swoosh: Option<Swoosh>,
     /// Force the front foot to this angle (kicks), instead of automatic.
     pub front_foot: Option<f32>,
+    /// The same for the back foot: how far the heel is lifted, in degrees.
+    pub back_foot: Option<f32>,
 }
 
 /// Plain standing, arms hanging, weapon pointing down. Every other pose
@@ -150,6 +152,7 @@ pub const STAND: Pose = Pose {
     mouth: false,
     hurt: false,
     swoosh: None,
+    back_foot: None,
     front_foot: None,
 };
 

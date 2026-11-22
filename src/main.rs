@@ -24,8 +24,11 @@ mod poses;
 mod render;
 mod screens;
 mod settings_panel;
+#[cfg(test)]
+mod sheet_export;
 mod social_ui;
 mod sprites;
+mod stances;
 mod touch;
 mod townart;
 mod icons;
