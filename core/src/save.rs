@@ -13,7 +13,7 @@ use crate::input::Layout;
 use crate::pets::{PetSave, PetSpecies};
 use std::path::PathBuf;
 
-pub const MAX_CHARACTERS: usize = 3;
+pub const MAX_CHARACTERS: usize = 6;
 pub const SAVE_VERSION: u32 = 6;
 
 /// How the game window is shown.
@@ -881,4 +881,29 @@ mod tests {
         assert_eq!(back.inventory.equip, c2.inventory.equip);
     }
 
+    #[test]
+    fn an_account_holds_six_characters() {
+        assert_eq!(MAX_CHARACTERS, 6);
+        let mut a = Account {
+            email: "a@b.co".into(),
+            salt_hex: "00".into(),
+            hash_hex: "ab".into(),
+            iterations: 1,
+            remember_hash: None,
+            settings: Settings::default(),
+            characters: Vec::new(),
+            created_unix: 0,
+        };
+        for i in 0..MAX_CHARACTERS {
+            a.characters.push(CharacterSave::new(&format!("Hero{}", i), Appearance::default()));
+        }
+        let back = decode_account(&encode_account(&a)).unwrap();
+        assert_eq!(back.characters.len(), MAX_CHARACTERS);
+        assert_eq!(back.characters[5].name, "Hero5", "the sixth slot survives saving and loading");
+        // more than six are dropped rather than breaking the file
+        let mut over = a.clone();
+        over.characters.push(CharacterSave::new("Spare", Appearance::default()));
+        let back = decode_account(&encode_account(&over)).unwrap();
+        assert_eq!(back.characters.len(), MAX_CHARACTERS);
+    }
 }

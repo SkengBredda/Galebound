@@ -120,6 +120,25 @@ impl Server {
         t
     }
 
+    /// The host's `class <name> <class>` in the server window.
+    pub fn set_class(&mut self, args: &str) -> String {
+        let known: Vec<String> = self.clients.iter().filter(|c| c.in_world()).map(|c| c.name()).collect();
+        let (who, rest) = admin::take_name(args.trim(), &known);
+        if who.is_empty() {
+            return "Usage: class <name> <class>".into();
+        }
+        let Some(j) = self.idx_by_name(&who) else { return format!("{} isn't online.", who) };
+        let Some(pick) = admin::class_pick(&rest) else {
+            let names: Vec<&str> = admin::class_picks().iter().map(|p| p.key()).collect();
+            return format!("Usage: class <name> <class>. One of: {}", names.join(", "));
+        };
+        self.ado(j, "class", pick.key(), 0.0, 0.0, 0.0);
+        self.clients[j].info.class = pick.key().to_string();
+        let shown = self.clients[j].name();
+        self.sys(j, format!("The host made you a {}.", pick.name()));
+        format!("The host set {}'s class to {}", shown, pick.name())
+    }
+
     pub(crate) fn muted_for(&self, name: &str) -> u32 {
         self.muted.get(&name.to_lowercase()).map(|until| until.saturating_duration_since(Instant::now()).as_secs() as u32).unwrap_or(0)
     }
@@ -245,6 +264,19 @@ impl Server {
                 let n = (n as u32).clamp(1, admin::MAX_LEVEL);
                 self.ado(j, "level", "", 0.0, 0.0, n as f32);
                 format!("{} set {}'s level to {}", me, self.clients[j].name(), n)
+            }
+            "class" | "job" => {
+                let Some(j) = target(self, &who) else { return self.alog(i, format!("{} isn't online.", who)) };
+                let Some(pick) = admin::class_pick(&rest) else {
+                    let names: Vec<&str> = admin::class_picks().iter().map(|p| p.key()).collect();
+                    return self.alog(i, format!("Usage: /class <player> <class>. One of: {}", names.join(", ")));
+                };
+                self.ado(j, "class", pick.key(), 0.0, 0.0, 0.0);
+                self.clients[j].info.class = pick.key().to_string();
+                if j != i {
+                    self.sys(j, format!("{} made you a {}.", me, pick.name()));
+                }
+                format!("{} set {}'s class to {}", me, self.clients[j].name(), pick.name())
             }
             "god" => {
                 let on = !self.god.contains(&me.to_lowercase());

@@ -258,7 +258,7 @@ neutral/side/down, air-heavy (recovery) and air-heavy-down (dive / slam).
 the five classes) - body type (masculine / feminine), 10 hairstyles
 (including long locs and short curls) x 10 hair colours, 6 faces, 8 tops and
 8 bottoms (each with 10 dyes, or "None" to wear just underwear), 7 shoes
-including high-top sneakers, 8 skin tones, live animated preview, 3 slots.
+including high-top sneakers, 8 skin tones, live animated preview, 6 slots.
 
 **Tutorial: Dawnwind Glade → Breezehollow**
 1. *Elder Wynn* – climb Windstep Rise (teaches double jump). Reward: Novice's

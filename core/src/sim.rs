@@ -2010,6 +2010,78 @@ impl Sim {
         Ok(())
     }
 
+    /// Admin `/class`: put a character into any class at any level, for
+    /// testing. Unlike changing class at an instructor, this ignores the
+    /// level and the one-way rules, and it can take a class away again.
+    pub fn admin_set_class(&mut self, pick: crate::admin::ClassPick) {
+        use crate::admin::ClassPick;
+        let (class, job) = match pick {
+            ClassPick::Base(c) => (c, None),
+            ClassPick::Advanced(j) => (j.base(), Some(j)),
+        };
+        if self.save.class == class && self.save.job == job {
+            self.toast("Class unchanged", &format!("You are already a {}.", pick.name()));
+            return;
+        }
+        self.save.class = class;
+        self.save.job = job;
+        if class != ClassId::Novice {
+            self.save.tally.class_changed = true;
+        }
+        // Hand over the weapon this class starts with; the old one goes to
+        // the bag, or on the floor if the bag is full.
+        let wid = match job {
+            Some(j) => j.info().starter.to_string(),
+            None => items::starter_weapon(class).to_string(),
+        };
+        let slot = EquipSlot::Weapon.index();
+        if let Some(old) = self.save.inventory.equip[slot].take() {
+            if self.save.inventory.add(&old, 1) > 0 {
+                // No room in the bag: put it on the floor rather than
+                // losing it.
+                if let Some(def) = items::item(&old) {
+                    let f = self.player.body.center();
+                    self.spawn_drop(DropKind::Item(def.id), 1, f, 40.0);
+                }
+            }
+        }
+        self.save.inventory.equip[slot] = Some(wid);
+        // Give every spent ability point back, so the build can be remade
+        // around the new class's main stats.
+        let spent = (self.save.stats.total() - stats::START_STATS.total()).max(0) as u32;
+        self.save.stats = stats::START_STATS;
+        self.save.ap += spent;
+        let info = class.info();
+        self.player.class = class;
+        self.player.info = info.clone();
+        self.player.attack = None;
+        if self.player.state == PState::Dead {
+            // Changing class gets you back on your feet, like /heal.
+            self.save.tomb = None;
+            self.stand_up(1.0);
+        }
+        self.player.state = PState::Normal;
+        self.recompute_stats();
+        self.player.hp = self.player.max_hp;
+        self.player.mp = self.player.max_mp;
+        let c = self.player.body.center();
+        self.burst(c, FxKind::LevelUp, 60, 340.0);
+        self.float(V2::new(c.x, c.y - 70.0), format!("You are now a {}!", pick.name()), FloatKind::Heal);
+        self.toast(
+            &format!("Class set: {}", pick.name()),
+            &format!("{} ability points refunded. Main stats: {} and {}.", self.save.ap, info.primary.name(), info.secondary.name()),
+        );
+        self.learn_new_skills(0);
+        if class != ClassId::Novice {
+            self.quest_event(QuestEvent::ChangedClass);
+        }
+        if job.is_some() {
+            self.quest_event(QuestEvent::Advanced);
+        }
+        self.look_changed = true;
+        self.wants_save = true;
+    }
+
     /// Skill Reset Coupon: refund every spent ability point.
     pub fn reset_ability_points(&mut self) -> Result<u32, String> {
         if self.player.state == PState::Dead {

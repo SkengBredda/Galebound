@@ -154,6 +154,28 @@ impl SocialUi {
             gfx::text_wrapped("Type part of a name (e.g. 'galeheart') to see matching items. 'Amount' sets how many.", mx, iy + 84.0, mw, 12.0, widgets::ink_soft());
         }
 
+        // class, with suggestions as you type
+        let ky = iy + 232.0;
+        gfx::text("Class", mx, ky + 8.0, 15.0, widgets::ink());
+        let enter = self.field(ui, Field::AdminClass, mx + 80.0, ky, mw - 170.0, time);
+        let pick = admin::class_pick(&self.admin_class.text);
+        if (widgets::button(ui, mx + mw - 84.0, ky, 84.0, 32.0, "Set class", ButtonStyle::Primary, pick.is_some()) || enter) && pick.is_some() {
+            send = Some(format!("class {} {}", target, pick.unwrap().key()));
+        }
+        let cq = self.admin_class.text.trim().to_lowercase();
+        if pick.is_none() {
+            let found: Vec<admin::ClassPick> =
+                admin::class_picks().into_iter().filter(|p| cq.is_empty() || p.key().contains(&cq) || p.name().to_lowercase().contains(&cq)).take(3).collect();
+            for (k, p) in found.iter().enumerate() {
+                let yy = ky + 36.0 + k as f32 * 20.0;
+                let hover = gfx::mouse_in(mx, yy, mw, 19.0);
+                gfx::text(p.name(), mx + 6.0, yy + 2.0, 13.0, if hover { widgets::accent() } else { widgets::ink_soft() });
+                if hover && ui.clicked {
+                    self.admin_class.text = p.key().to_string();
+                }
+            }
+        }
+
         // ---------------------------------------------- the world
         let (rx, ry, rw) = (x + 800.0, y + 56.0, 380.0);
         gfx::text("World", rx, ry, 17.0, widgets::ink());

@@ -7,6 +7,74 @@ so the whole history is in one place.
 
 ---
 
+## 0.17.0 – Six character slots, and a class command for testing
+*22 November 2026*
+
+Main game. The network protocol hasn't changed, so a 0.17.0 game and a
+0.16.0 one still talk to each other. Update everyone anyway: see the note
+at the bottom.
+
+**Changed: six character slots**
+- An account now holds **6 characters instead of 3**. Character select
+  shows them as two rows of three.
+- Arrow keys (or WASD) move between slots: left and right walk along a
+  row, up and down jump between the rows.
+- Each slot now shows your **advanced class** if you have one, so a
+  Berserker reads "Lv.32 Berserker" rather than "Lv.32 Vanguard".
+- Characters you already have are untouched, and the save file needed no
+  changes.
+
+**Added: `/class` – change class at will (admins only)**
+
+For testing. It puts a character into any class, at any level, as many
+times as you like, ignoring everything the game normally asks of you: no
+level 10, no level 30, no instructor, and it works on a class you have
+already chosen.
+
+- In game: `/class <player> <class>`, or the new **Class** box in the
+  Admin Panel (F9), which suggests names as you type.
+- In the server window: `class <name> <class>`. Type `classes` to see
+  every name it takes.
+- `me` means yourself, so `/class me berserker` is the quick one.
+- It takes a starting class (`novice`, `vanguard`, `duskblade`,
+  `stormfist`, `windrunner`, `aethermancer`, `gunslinger`) or an advanced
+  class (`berserker`, `paladin`, `surge_monk`, `warlord`, `umbral_ninja`,
+  `soul_reaper`, `witch_hunter`, `beast_master`, `oracle`, `gambler`,
+  `engineer`, `sniper`). Spaces, dashes and capitals don't matter, so
+  `/class me "Surge Monk"` works too.
+- Naming an advanced class sets the class under it as well, so
+  `/class me sniper` makes you a Gunslinger **and** a Sniper in one go.
+- Going back to `novice` clears your advanced class too.
+
+What happens to your character each time:
+- You are handed that class's starting weapon, and the old one goes into
+  your bag (or onto the floor if the bag is full).
+- **Every ability point you have spent comes back**, so you can rebuild
+  your stats around the new class's main stats. Your level, gold, items
+  and quests are left alone.
+- Skills for your new class are learned up to your level, and you are
+  healed to full.
+
+Only admins can use it. The host gives someone the admin role by typing
+`admin <name>` in the server window, as before.
+
+**Note on playing with 0.16.0**
+- The protocol is the same, so old and new can play together.
+- A player still on 0.16.0 only sees their first **3** characters. Their
+  other three are safe on the server and come back as soon as they
+  update. Nothing is deleted.
+
+**Tests**
+- 133 in the rules engine (up from 131), 9 end-to-end on the server.
+- New: every class name `/class` accepts is understood and is unique; the
+  command moves a character between classes and advanced classes and back
+  to Novice, handing over weapons and refunding points; an account holds
+  six characters through saving and loading, and a seventh is dropped
+  rather than corrupting the file; and the server end-to-end test runs
+  `/class` on another player and checks they are told about it.
+
+---
+
 ## 0.16.0 – Real fighting stances, and the art opened up for Spine 2D
 *22 November 2026*
 

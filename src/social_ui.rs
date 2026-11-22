@@ -33,6 +33,7 @@ enum Field {
     AdminItem,
     AdminAnnounce,
     AdminMonster,
+    AdminClass,
     AdminCmd,
 }
 
@@ -120,6 +121,7 @@ pub struct SocialUi {
     admin_item: TextField,
     admin_announce: TextField,
     admin_monster: TextField,
+    admin_class: TextField,
     admin_line: TextField,
     admin_refresh: f32,
 }
@@ -156,6 +158,7 @@ impl Default for SocialUi {
             admin_item: TextField::new("Item id, e.g. elixir", false, 32),
             admin_announce: TextField::new("Announcement for everyone", false, 120),
             admin_monster: TextField::new("Monster, e.g. mossling", false, 24),
+            admin_class: TextField::new("Class, e.g. berserker", false, 24),
             admin_line: TextField::new("Any command, e.g. give me elixir 5", false, 120),
             admin_refresh: 0.0,
         }
@@ -469,6 +472,7 @@ impl SocialUi {
             Field::AdminItem => &mut self.admin_item,
             Field::AdminAnnounce => &mut self.admin_announce,
             Field::AdminMonster => &mut self.admin_monster,
+            Field::AdminClass => &mut self.admin_class,
             Field::AdminCmd => &mut self.admin_line,
         };
         if focused {
@@ -496,6 +500,7 @@ impl SocialUi {
             Field::AdminItem => &mut self.admin_item,
             Field::AdminAnnounce => &mut self.admin_announce,
             Field::AdminMonster => &mut self.admin_monster,
+            Field::AdminClass => &mut self.admin_class,
             Field::AdminCmd => &mut self.admin_line,
         };
         self.focus = None;

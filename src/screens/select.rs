@@ -1,4 +1,5 @@
-//! Character select: up to 3 slots, create / delete / play, settings, log out.
+//! Character select: up to 6 slots in two rows of three, create / delete /
+//! play, settings, log out.
 
 use crate::gfx::{self, rgb, rgba};
 use crate::charsprite::{self, Anim};
@@ -78,42 +79,50 @@ impl SelectScreen {
         gfx::text_centered_outlined("Choose Your Character", gfx::VW * 0.5, 34.0, 40.0, rgb(255, 244, 200));
         gfx::text_centered_outlined(&format!("Signed in as {}  on  {}", email, server), gfx::VW * 0.5, 84.0, 17.0, rgb(230, 240, 255));
 
-        // Slots
+        // Slots: two rows of three.
+        const PER_ROW: usize = 3;
+        let rows_n = MAX_CHARACTERS.div_ceil(PER_ROW);
         let slot_w = 300.0;
-        let gap = 30.0;
-        let total = MAX_CHARACTERS as f32 * slot_w + (MAX_CHARACTERS as f32 - 1.0) * gap;
+        let gap = 26.0;
+        let total = PER_ROW as f32 * slot_w + (PER_ROW as f32 - 1.0) * gap;
         let x0 = (gfx::VW - total) * 0.5;
-        let sy = 130.0;
-        let sh = 420.0;
+        let sy = 100.0;
+        let sh = 226.0;
+        let row_gap = 12.0;
         let mut go_create = false;
         for i in 0..MAX_CHARACTERS {
-            let x = x0 + i as f32 * (slot_w + gap);
+            let (col, row) = (i % PER_ROW, i / PER_ROW);
+            let x = x0 + col as f32 * (slot_w + gap);
+            let py = sy + row as f32 * (sh + row_gap);
             let sel = i == self.selected && i < chars.len();
             if sel {
-                gfx::rrect(x - 6.0, sy - 6.0, slot_w + 12.0, sh + 12.0, 18.0, widgets::gold());
+                gfx::rrect(x - 6.0, py - 6.0, slot_w + 12.0, sh + 12.0, 18.0, widgets::gold());
             }
-            widgets::panel(x, sy, slot_w, sh);
+            widgets::panel(x, py, slot_w, sh);
             if let Some(c) = chars.get(i) {
                 let info = c.class.info();
                 // Pedestal + character
-                gfx::ellipse(x + slot_w * 0.5, sy + 252.0, 80.0, 18.0, 0.0, rgba(120, 90, 60, 60));
+                gfx::ellipse(x + slot_w * 0.5, py + 154.0, 62.0, 14.0, 0.0, rgba(120, 90, 60, 60));
                 let frame = charsprite::frame_for_loop(Anim::Idle, t + i as f32 * 0.3);
                 let weapon = c.inventory.equipped(galebound_core::items::EquipSlot::Weapon).and_then(|d| galebound_core::items::weapon_art(d.id));
                 let look = crate::windows::gear_look_save(&c.look, c);
-                render::char_ui(&look, weapon, Anim::Idle, frame, x + slot_w * 0.5, sy + 250.0, 2.0, false);
-                widgets::title(&c.name, x + slot_w * 0.5, sy + 290.0, 26.0);
-                gfx::text_centered(&format!("Lv.{} {}", c.level, info.name), x + slot_w * 0.5, sy + 324.0, 19.0, widgets::accent());
+                render::char_ui(&look, weapon, Anim::Idle, frame, x + slot_w * 0.5, py + 152.0, 1.5, false);
+                widgets::title(&c.name, x + slot_w * 0.5, py + 156.0, 22.0);
+                let class_line = match c.job {
+                    Some(j) => format!("Lv.{} {}", c.level, j.name()),
+                    None => format!("Lv.{} {}", c.level, info.name),
+                };
+                gfx::text_centered(&class_line, x + slot_w * 0.5, py + 184.0, 17.0, widgets::accent());
                 let map_name = world::load_map(&c.map).map(|m| m.name).unwrap_or("Unknown");
-                gfx::text_centered(map_name, x + slot_w * 0.5, sy + 352.0, 16.0, widgets::ink_soft());
                 let hrs = c.play_seconds / 3600;
                 let mins = (c.play_seconds / 60) % 60;
-                gfx::text_centered(&format!("Played {}h {:02}m", hrs, mins), x + slot_w * 0.5, sy + 376.0, 14.0, widgets::ink_soft());
-                if ui.enabled && ui.clicked && gfx::mouse_in(x, sy, slot_w, sh) {
+                gfx::text_centered(&format!("{}  -  {}h {:02}m", map_name, hrs, mins), x + slot_w * 0.5, py + 206.0, 13.0, widgets::ink_soft());
+                if ui.enabled && ui.clicked && gfx::mouse_in(x, py, slot_w, sh) {
                     self.selected = i;
                 }
             } else {
-                widgets::title("Empty Slot", x + slot_w * 0.5, sy + 150.0, 24.0);
-                if widgets::button(&ui, x + 50.0, sy + 200.0, slot_w - 100.0, 50.0, "+ Create", ButtonStyle::Primary, true) {
+                widgets::title("Empty Slot", x + slot_w * 0.5, py + 72.0, 22.0);
+                if widgets::button(&ui, x + 50.0, py + 112.0, slot_w - 100.0, 46.0, "+ Create", ButtonStyle::Primary, true) {
                     go_create = true;
                 }
             }
@@ -122,18 +131,26 @@ impl SelectScreen {
             return Go::To(Screen::Create(CreateScreen::new(app)));
         }
 
-        // Keyboard selection
+        // Keyboard selection: left and right walk the slots, up and down
+        // jump a row.
         if ui.enabled && !chars.is_empty() {
+            let last = chars.len() - 1;
             if is_key_pressed(KeyCode::Left) || is_key_pressed(KeyCode::A) {
                 self.selected = self.selected.saturating_sub(1);
             }
             if is_key_pressed(KeyCode::Right) || is_key_pressed(KeyCode::D) {
-                self.selected = (self.selected + 1).min(chars.len() - 1);
+                self.selected = (self.selected + 1).min(last);
+            }
+            if is_key_pressed(KeyCode::Up) || is_key_pressed(KeyCode::W) {
+                self.selected = self.selected.saturating_sub(PER_ROW);
+            }
+            if is_key_pressed(KeyCode::Down) || is_key_pressed(KeyCode::S) {
+                self.selected = (self.selected + PER_ROW).min(last);
             }
         }
 
         // Bottom bar
-        let by = sy + sh + 40.0;
+        let by = sy + rows_n as f32 * (sh + row_gap);
         let has = !chars.is_empty();
         if widgets::button(&ui, gfx::VW * 0.5 - 130.0, by, 260.0, 56.0, "Enter World", ButtonStyle::Primary, has)
             || (ui.enabled && has && is_key_pressed(KeyCode::Enter))

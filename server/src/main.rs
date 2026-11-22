@@ -64,6 +64,12 @@ fn main() {
                 "unadmin" | "deop" => Command::Admin(rest.to_string(), false),
                 "admins" => Command::Admins,
                 "kick" => Command::Kick(rest.to_string()),
+                "class" | "job" => Command::Class(rest.to_string()),
+                "classes" => {
+                    let names: Vec<&str> = galebound_core::admin::class_picks().iter().map(|p| p.key()).collect();
+                    println!("  {}", names.join(", "));
+                    continue;
+                }
                 "help" => {
                     println!("  list            who's online and where");
                     println!("  say <text>      message everyone");
@@ -71,6 +77,8 @@ fn main() {
                     println!("  unadmin <name>  take the admin role away");
                     println!("  admins          list the admins");
                     println!("  kick <name>     disconnect a player");
+                    println!("  class <name> <class>  set a player's class (testing)");
+                    println!("  classes         list the class names class takes");
                     println!("  stop            shut the server down");
                     continue;
                 }

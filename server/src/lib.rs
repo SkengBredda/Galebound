@@ -112,6 +112,8 @@ pub enum Command {
     Admin(String, bool),
     Admins,
     Kick(String),
+    /// `class <name> <class>`: set a player's class, for testing.
+    Class(String),
 }
 
 struct Client {
@@ -297,6 +299,10 @@ impl Server {
                         Command::Kick(name) => {
                             let t = self.kick(&name, "", "the host");
                             self.say(t);
+                        }
+                        Command::Class(args) => {
+                            let t = self.set_class(&args);
+                            println!("  {}", t);
                         }
                     }
                 }

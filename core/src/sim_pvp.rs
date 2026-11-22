@@ -207,6 +207,11 @@ impl Sim {
                 self.toast(&format!("Level {}!", to), "An admin set your level. Spend your ability points in the Character window.");
                 self.wants_save = true;
             }
+            "class" => {
+                if let Some(pick) = crate::admin::class_pick(map) {
+                    self.admin_set_class(pick);
+                }
+            }
             "god" => {
                 self.god = n > 0.5;
                 self.toast(if self.god { "God mode on" } else { "God mode off" }, if self.god { "Nothing can hurt you." } else { "" });
@@ -240,6 +245,49 @@ mod tests {
         let f = s.player.body.feet();
         s.net_apply(ServerMsg::PlayerPos(net::PlayerPos { id, x, y: f.y, hp: 1.0, ..Default::default() }));
         s.tick(&InputState::default());
+    }
+
+    #[test]
+    fn admin_class_command_sets_any_class_at_any_level() {
+        use crate::classes::ClassId;
+        use crate::jobs::Job;
+        let setc = |s: &mut Sim, key: &str| {
+            s.net_apply(ServerMsg::AdminDo { action: "class".into(), map: key.into(), x: 0.0, y: 0.0, n: 0.0 });
+        };
+        let weapon = |s: &Sim| s.save.inventory.equip[crate::items::EquipSlot::Weapon.index()].clone().unwrap_or_default();
+        let mut s = online();
+        // A level 1 Novice becomes a Vanguard, weapon and all, with no
+        // level or instructor needed.
+        assert_eq!(s.save.class, ClassId::Novice);
+        setc(&mut s, "vanguard");
+        assert_eq!(s.save.class, ClassId::Vanguard);
+        assert_eq!(s.save.job, None);
+        assert_eq!(weapon(&s), crate::items::starter_weapon(ClassId::Vanguard));
+        // Straight into an advanced class, which sets the base class too.
+        setc(&mut s, "surge_monk");
+        assert_eq!(s.save.class, ClassId::Stormfist);
+        assert_eq!(s.save.job, Some(Job::SurgeMonk));
+        assert_eq!(weapon(&s), Job::SurgeMonk.info().starter);
+        // Swapping advanced class within a class, then away from it.
+        setc(&mut s, "warlord");
+        assert_eq!(s.save.job, Some(Job::Warlord));
+        setc(&mut s, "aethermancer");
+        assert_eq!(s.save.class, ClassId::Aethermancer);
+        assert_eq!(s.save.job, None);
+        // All the way back to Novice.
+        setc(&mut s, "novice");
+        assert_eq!(s.save.class, ClassId::Novice);
+        assert_eq!(s.save.job, None);
+        assert_eq!(weapon(&s), crate::items::starter_weapon(ClassId::Novice));
+        // Ability points come back each time, and a nonsense name is ignored.
+        let before = (s.save.class, s.save.job);
+        setc(&mut s, "wizard");
+        assert_eq!((s.save.class, s.save.job), before);
+        // The command goes to the server with the right wording.
+        s.net_apply(ServerMsg::Admins { names: vec!["ana".into()] });
+        s.outbox.clear();
+        s.admin_cmd("/class me berserker");
+        assert_eq!(s.outbox.pop(), Some(ClientMsg::Admin { cmd: "class me berserker".into() }));
     }
 
     #[test]

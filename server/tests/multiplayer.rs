@@ -503,6 +503,14 @@ fn admins_run_commands_and_others_cant() {
     wait(&mut b, "summoned", |m| matches!(m, ServerMsg::AdminDo { action, map, .. } if action == "tp" && map == "whistling_fields"));
     a.send(&ClientMsg::Admin { cmd: "players".into() });
     wait(&mut a, "player list", |m| matches!(m, ServerMsg::AdminPlayers(rows) if rows.len() == 3 && rows.iter().any(|r| r.name == "Chief" && r.admin)));
+    // class: Bobo becomes a Berserker on the spot, whatever level he is
+    a.send(&ClientMsg::Admin { cmd: "class Bobo berserker".into() });
+    wait(&mut b, "class set", |m| matches!(m, ServerMsg::AdminDo { action, map, .. } if action == "class" && map == "berserker"));
+    system_text(&mut b, "told about it", "made you a Berserker");
+    wait(&mut a, "class log", |m| matches!(m, ServerMsg::AdminLog { text } if text.contains("set Bobo's class to Berserker")));
+    // a class nobody has heard of lists the ones that exist instead
+    a.send(&ClientMsg::Admin { cmd: "class Bobo wizard".into() });
+    wait(&mut a, "class help", |m| matches!(m, ServerMsg::AdminLog { text } if text.contains("One of:") && text.contains("berserker")));
     // mute: Cy's chat goes nowhere
     a.send(&ClientMsg::Admin { cmd: "mute Cyra 5".into() });
     system_text(&mut c, "muted", "muted you");
