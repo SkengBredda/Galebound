@@ -1,0 +1,110 @@
+{
+  "sheet": "character.png",
+  "body": "feminine",
+  "outfit": "fighter",
+  "outfit_name": "Fighter",
+  "frame_width": 96,
+  "frame_height": 96,
+  "columns": 4,
+  "rows": 5,
+  "sheet_width": 384,
+  "sheet_height": 480,
+  "pivot": { "x": 48, "y": 88, "note": "feet, inside each cell; airborne frames use the same origin" },
+  "facing": "right",
+  "class": "Stormfist",
+  "weapon": "Gauntlets",
+  "appearance": "1,10,10,0,10,2,4,8,0,8",
+  "look": { "hair": "Layered Side-Sweep", "hair_colour": "Sakura", "skin": "Warm Tan", "face": "Calm", "top": "Fighter's Harness", "top_dye": "Crimson", "bottom": "Cargo Pants", "bottom_dye": "Charcoal", "shoes": "Leather Boots" },
+  "animations": [
+    {
+      "name": "idle",
+      "row": 0,
+      "fps": 3.000,
+      "loop": true,
+      "duration": 1.333,
+      "grounded": true,
+      "play_order": [0, 1, 2, 1, 0, 1, 2, 1, 0, 1, 2, 3],
+      "attack_kind": null,
+      "motion": null,
+      "game_state": "standing still, out of combat",
+      "frames": [
+        { "index": 0, "x": 0, "y": 0, "w": 96, "h": 96, "duration": 0.333, "renderer": "Idle frame 0" },
+        { "index": 1, "x": 96, "y": 0, "w": 96, "h": 96, "duration": 0.333, "renderer": "Idle frame 1" },
+        { "index": 2, "x": 192, "y": 0, "w": 96, "h": 96, "duration": 0.333, "renderer": "Idle frame 2" },
+        { "index": 3, "x": 288, "y": 0, "w": 96, "h": 96, "duration": 0.333, "renderer": "Idle frame 3" }
+      ]
+    },
+    {
+      "name": "light_attack",
+      "row": 1,
+      "fps": 13.793,
+      "loop": false,
+      "duration": 0.290,
+      "grounded": true,
+      "play_order": [0, 1, 2, 3],
+      "attack_kind": "LightNeutral",
+      "motion": "Jab",
+      "game_state": "light attack (standing, no direction)",
+      "frames": [
+        { "index": 0, "x": 0, "y": 96, "w": 96, "h": 96, "duration": 0.070, "renderer": "Attack(Jab) frame 0" },
+        { "index": 1, "x": 96, "y": 96, "w": 96, "h": 96, "duration": 0.080, "renderer": "Attack(Jab) frame 1" },
+        { "index": 2, "x": 192, "y": 96, "w": 96, "h": 96, "duration": 0.070, "renderer": "Attack(Jab) frame 2" },
+        { "index": 3, "x": 288, "y": 96, "w": 96, "h": 96, "duration": 0.070, "renderer": "Attack(Jab) frame 3" }
+      ]
+    },
+    {
+      "name": "heavy_attack",
+      "row": 2,
+      "fps": 6.441,
+      "loop": false,
+      "duration": 0.621,
+      "grounded": true,
+      "play_order": [0, 1, 2, 3],
+      "attack_kind": "HeavyNeutral",
+      "motion": "Uppercut",
+      "game_state": "heavy attack (standing, no direction)",
+      "frames": [
+        { "index": 0, "x": 0, "y": 192, "w": 96, "h": 96, "duration": 0.138, "renderer": "Attack(Uppercut) frame 0" },
+        { "index": 1, "x": 96, "y": 192, "w": 96, "h": 96, "duration": 0.161, "renderer": "Attack(Uppercut) frame 1" },
+        { "index": 2, "x": 192, "y": 192, "w": 96, "h": 96, "duration": 0.161, "renderer": "Attack(Uppercut) frame 2" },
+        { "index": 3, "x": 288, "y": 192, "w": 96, "h": 96, "duration": 0.161, "renderer": "Attack(Uppercut) frame 3" }
+      ]
+    },
+    {
+      "name": "block",
+      "row": 3,
+      "fps": 6.000,
+      "loop": true,
+      "duration": 0.667,
+      "grounded": true,
+      "play_order": [0, 1, 2, 3, 1, 2, 3],
+      "attack_kind": null,
+      "motion": null,
+      "game_state": "not used in play yet: the game has no block action (visual only)",
+      "frames": [
+        { "index": 0, "x": 0, "y": 288, "w": 96, "h": 96, "duration": 0.167, "renderer": "Block frame 0" },
+        { "index": 1, "x": 96, "y": 288, "w": 96, "h": 96, "duration": 0.167, "renderer": "Block frame 1" },
+        { "index": 2, "x": 192, "y": 288, "w": 96, "h": 96, "duration": 0.167, "renderer": "Block frame 2" },
+        { "index": 3, "x": 288, "y": 288, "w": 96, "h": 96, "duration": 0.167, "renderer": "Block frame 3" }
+      ]
+    },
+    {
+      "name": "jump",
+      "row": 4,
+      "fps": 8.000,
+      "loop": false,
+      "duration": 0.500,
+      "grounded": false,
+      "play_order": [0, 1, 2, 3],
+      "attack_kind": null,
+      "motion": null,
+      "game_state": "in the air: frames 0-1 while rising (0 = fast), 2-3 while falling (3 = fast)",
+      "frames": [
+        { "index": 0, "x": 0, "y": 384, "w": 96, "h": 96, "duration": 0.125, "renderer": "JumpUp frame 0" },
+        { "index": 1, "x": 96, "y": 384, "w": 96, "h": 96, "duration": 0.125, "renderer": "JumpUp frame 1" },
+        { "index": 2, "x": 192, "y": 384, "w": 96, "h": 96, "duration": 0.125, "renderer": "Fall frame 0" },
+        { "index": 3, "x": 288, "y": 384, "w": 96, "h": 96, "duration": 0.125, "renderer": "Fall frame 1" }
+      ]
+    }
+  ]
+}

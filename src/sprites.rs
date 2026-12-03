@@ -36,7 +36,9 @@ pub fn character(look: &Appearance, weapon: Option<Weapon>, anim: Anim, frame: u
         if c.chars.len() > MAX_CHAR_FRAMES {
             c.chars.clear();
         }
-        let canvas = charsprite::render(look, weapon, anim, key.3);
+        // A ready-made sprite sheet when one covers this look and frame
+        // (player_sheets.rs), otherwise drawn by the renderer.
+        let canvas = crate::player_sheets::frame(look, weapon, anim, key.3).unwrap_or_else(|| charsprite::render(look, weapon, anim, key.3));
         let t = gfx::texture_from(&canvas);
         c.chars.insert(key, t.clone());
         t

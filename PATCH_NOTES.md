@@ -7,6 +7,54 @@ so the whole history is in one place.
 
 ---
 
+## 0.18.0 – Chibi characters and player sprite sheets
+*3 December 2026*
+
+Main game. The network protocol hasn't changed, so 0.18.0 and 0.17.0 games
+still talk to each other (see the note at the bottom about new options).
+
+**Changed: chibi characters**
+- Every character - you, other players and NPCs - is now drawn chibi
+  style: a big head and expressive face on a small, slim body, like the
+  reference art. The head and hair are about 45% of the height.
+- Faces turn three-quarters toward you and the eyes are bigger.
+- Shoes plant properly when a heel is lifted, so feet no longer sink into
+  the ground in some attack poses.
+- Hitboxes, attack timing, damage and the server are untouched. Every
+  attack still lands inside its own hitbox (checked by the tests).
+- Characters breathe, their hair sways a little, and they blink now and
+  then while standing still.
+
+**Added: new looks (character creator)**
+- Hairstyle: **Layered Side-Sweep** - medium, layered, side-swept fringe.
+- Hair colour: **Sakura** (pink-purple). Skin tone: **Warm Tan**. Dye: **Snow**.
+- Tops: **Training Tee** (loose white tee) and **Fighter's Harness**
+  (leather vest, bracers and a shoulder guard).
+- Bottoms: **Training Shorts** (white, with a waistband). Shoes: **Barefoot**.
+- New **Outfit** button in the creator puts on one of four ready-made
+  looks: Training, Adventurer, Fighter or Mage.
+- All new options were added to the end of their lists, so every existing
+  character keeps exactly the look it had.
+
+**Added: player sprite sheets**
+- `export-spine.bat` now also draws sprite sheets for both body types in
+  all four outfits: idle, light attack, heavy attack, block and jump, four
+  frames each, in a fixed 4x5 grid of 96x96 frames, with JSON describing
+  every frame, its timing and the pivot. Previews come with them.
+- The sheets are built into the game. A character wearing one of the four
+  outfit looks (with that outfit's weapon) is drawn from its sheet, so
+  painting over a sheet changes the game. Every other look is drawn as
+  before.
+- A new guard/block animation is drawn for the sheets. The game has no
+  block action yet, so it isn't seen in play.
+- See "Player sprite sheets" in CHARACTERS.md.
+
+**Note for mixed versions:** a 0.17.0 game seeing a 0.18.0 player who uses
+one of the new options shows a different (older) option in its place until
+it updates.
+
+---
+
 ## 0.17.0 – Six character slots, and a class command for testing
 *22 November 2026*
 

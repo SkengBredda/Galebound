@@ -34,6 +34,8 @@ pub struct CreateScreen {
     rng: Rng,
     anim_start: f32,
     show_garb: bool,
+    /// Next outfit preset the "Outfit preset" button puts on.
+    preset: usize,
 }
 
 pub fn validate_name(name: &str, existing: &[CharacterSave]) -> Result<String, String> {
@@ -61,6 +63,7 @@ impl CreateScreen {
             error: None,
             rng,
             anim_start: 0.0,
+            preset: 0,
             show_garb: true,
         }
     }
@@ -214,8 +217,17 @@ impl CreateScreen {
             sy += 50.0;
         }
         sy += 6.0;
-        if widgets::button(&ui, rx + 26.0, sy, rw - 52.0, 40.0, "Randomise look", ButtonStyle::Secondary, true) {
+        let half = (rw - 60.0) * 0.5;
+        if widgets::button(&ui, rx + 26.0, sy, half, 40.0, "Randomise look", ButtonStyle::Secondary, true) {
             self.look.randomize(&mut self.rng);
+        }
+        // The ready-made looks from the sprite sheets (player_sheets.rs):
+        // same hair, skin and face, one of four outfits, keeping the body.
+        let outfits = &crate::player_sheets::OUTFITS;
+        let label = format!("Outfit: {}", outfits[self.preset % outfits.len()].key);
+        if widgets::button(&ui, rx + 34.0 + half, sy, half, 40.0, &label, ButtonStyle::Secondary, true) {
+            self.look = crate::player_sheets::look(self.look.body, &outfits[self.preset % outfits.len()]);
+            self.preset = (self.preset + 1) % outfits.len();
         }
 
         // ------------------------------------------------ bottom buttons
