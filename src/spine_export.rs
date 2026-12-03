@@ -132,9 +132,9 @@ fn arm_widths(fem: bool) -> (f32, f32, f32) {
 
 fn leg_widths(fem: bool) -> (f32, f32, f32, f32) {
     if fem {
-        (7.4, 5.0, 5.6, 3.6)
+        (6.4, 4.2, 4.8, 3.2)
     } else {
-        (7.4, 5.6, 6.2, 4.0)
+        (6.6, 4.6, 5.2, 3.4)
     }
 }
 
@@ -156,6 +156,9 @@ fn piece_arm_upper(c: &mut Canvas, look: &Appearance, pal: &Pal, a: &Arm) {
     if look.top == 5 {
         c.ellipse(a.sh.0, a.sh.1 + 0.5, 3.6, 2.8, rgb(168, 178, 196));
     }
+    if look.top == 10 {
+        c.ellipse(a.sh.0, a.sh.1 + 0.3, 3.2, 2.4, rgb(132, 84, 50));
+    }
 }
 
 /// The bottom half of an arm, with the fist on the end.
@@ -172,6 +175,13 @@ fn piece_arm_fore(c: &mut Canvas, look: &Appearance, pal: &Pal, a: &Arm) {
             let cuff = lerp(a.elbow, a.hand, ff);
             c.disc(cuff.0, cuff.1, (w_wr + extra) * 0.5, shadow(cloth, 0.12));
         }
+    }
+    if look.top == 10 {
+        // fighter's harness bracer (as in draw_arm)
+        let b0 = lerp(a.elbow, a.hand, 0.3);
+        hem_seg(c, b0, a.hand, w_el + 1.2, w_wr + 1.4, rgb(132, 84, 50));
+        let strap = lerp(a.elbow, a.hand, 0.62);
+        c.disc(strap.0, strap.1, (w_wr + 1.0) * 0.5, rgb(96, 58, 34));
     }
     let fist = add(a.hand, dir(a.fore_deg), 1.0);
     c.disc(fist.0, fist.1, 3.1, pal.skin);
@@ -242,15 +252,15 @@ fn bones(fem: bool, hip_y: f32) -> Vec<Bone> {
     let b = |name, parent, x, y, len| Bone { name, parent, x, y, len };
     vec![
         b("hip", "root", 0.0, hip_y, 0.0),
-        b("torso", "hip", 0.0, 0.0, NECK_Y),
-        b("head", "torso", 1.4, HEAD_Y, 0.0),
-        b("shoulder_far", "torso", (-2.6 - sw) * TW, 13.4, 0.0),
+        b("torso", "hip", 0.0, 0.0, NECK_Y * TY),
+        b("head", "torso", 1.4, HEAD_Y * TY, 0.0),
+        b("shoulder_far", "torso", (-2.6 - sw) * TW, 13.4 * TY, 0.0),
         b("arm_far_upper", "shoulder_far", 0.0, 0.0, UPPER),
         b("arm_far_fore", "arm_far_upper", UPPER, 0.0, FORE),
         b("hand_far", "arm_far_fore", FORE, 0.0, 0.0),
         b("weapon_far", "hand_far", 0.0, 0.0, 0.0),
         b("offhand_flat", "hand_far", 0.0, 0.0, 0.0),
-        b("shoulder_near", "torso", (1.5 + sw * 0.5) * TW, 13.0, 0.0),
+        b("shoulder_near", "torso", (1.5 + sw * 0.5) * TW, 13.0 * TY, 0.0),
         b("arm_near_upper", "shoulder_near", 0.0, 0.0, UPPER),
         b("arm_near_fore", "arm_near_upper", UPPER, 0.0, FORE),
         b("hand_near", "arm_near_fore", FORE, 0.0, 0.0),
@@ -593,9 +603,9 @@ fn build_parts(body: u8, skin_tone: u8, hair_color: u8, top_dye: u8, bottom_dye:
         let skin = if i == 0 { "default".to_string() } else { format!("shoes/{}", name) };
         let l = flat_leg();
         let n = format!("shoe_{}", slug(name));
-        b.add(bake(&n, l.ankle, true, |c| draw_shoe(c, i as u8, &l)), &skin, "foot_near");
+        b.add(bake(&n, l.ankle, true, |c| draw_shoe(c, i as u8, &l, pal.skin)), &skin, "foot_near");
         let nf = format!("shoe_{}_far", slug(name));
-        b.add(bake_far(&nf, l.ankle, |c| draw_shoe(c, i as u8, &l)), &skin, "foot_far");
+        b.add(bake_far(&nf, l.ankle, |c| draw_shoe(c, i as u8, &l, pal.skin)), &skin, "foot_far");
     }
 
     // --- weapons, held in the near hand, pointing forward
@@ -663,6 +673,7 @@ fn animation_list() -> Vec<(String, Option<Weapon>, Anim)> {
         ("hurt".into(), None, Anim::Hurt),
         ("talk".into(), None, Anim::Talk),
         ("climb".into(), None, Anim::Climb),
+        ("block".into(), None, Anim::Block),
     ];
     for (wname, w) in EVERY_WEAPON {
         v.push((format!("{}/battle", wname), Some(w), Anim::Battle));

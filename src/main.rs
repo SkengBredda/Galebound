@@ -20,6 +20,7 @@ mod online;
 mod pad;
 mod petart;
 mod pixel;
+mod player_sheets;
 mod poses;
 mod render;
 mod screens;

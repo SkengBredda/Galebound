@@ -12,6 +12,8 @@ pub const HAIR_STYLES: &[&str] = &[
     "Braided Crown",
     "Long Locs",
     "Short Curls",
+    // 0.18.0 (new options always go on the end, so saved characters keep theirs)
+    "Layered Side-Sweep",
 ];
 
 /// Body types (affect shoulders, hips and the underwear base layer).
@@ -28,6 +30,8 @@ pub const HAIR_COLORS: &[(&str, [u8; 3])] = &[
     ("Plum", [140, 78, 168]),
     ("Ash Pink", [222, 178, 190]),
     ("Espresso", [64, 42, 34]),
+    // 0.18.0
+    ("Sakura", [226, 132, 200]),
 ];
 
 pub const FACES: &[&str] = &["Calm", "Determined", "Cheerful", "Sleepy", "Fierce", "Sly Wink"];
@@ -43,6 +47,9 @@ pub const TOPS: &[&str] = &[
     "Scarf Jacket",
     "Sport Crop Top",
     "Adventurer's Garb",
+    // 0.18.0
+    "Training Tee",
+    "Fighter's Harness",
 ];
 
 /// Index 0 = none (underwear).
@@ -55,6 +62,8 @@ pub const BOTTOMS: &[&str] = &[
     "Wide Hakama",
     "Fitted Leggings",
     "Baggy Shorts",
+    // 0.18.0
+    "Training Shorts",
 ];
 
 pub const SHOES: &[&str] = &[
@@ -65,6 +74,8 @@ pub const SHOES: &[&str] = &[
     "Soft Slippers",
     "Tall Riding Boots",
     "High-top Sneakers",
+    // 0.18.0
+    "Barefoot",
 ];
 
 pub const SKIN_TONES: &[(&str, [u8; 3])] = &[
@@ -76,6 +87,8 @@ pub const SKIN_TONES: &[(&str, [u8; 3])] = &[
     ("Umber", [140, 92, 62]),
     ("Cocoa", [106, 68, 46]),
     ("Ebony", [72, 46, 34]),
+    // 0.18.0
+    ("Warm Tan", [206, 146, 100]),
 ];
 
 /// Headwear (from helmets or cosmetics). Index 0 = none.
@@ -108,6 +121,11 @@ pub const BACKS: &[&str] = &[
     "Star Mantle",
 ];
 
+/// How many dyes there were before 0.18.0. Colours worked out from a dye
+/// index (the scarf on the Scarf Jacket) keep using this, so appending dyes
+/// never changes what an existing character looks like.
+pub const ORIGINAL_DYES: usize = 10;
+
 /// Dye colours available for the top and bottom.
 pub const DYES: &[(&str, [u8; 3])] = &[
     ("Forest", [70, 128, 86]),
@@ -120,6 +138,8 @@ pub const DYES: &[(&str, [u8; 3])] = &[
     ("Teal", [52, 146, 150]),
     ("Charcoal", [40, 38, 44]),
     ("Ash Grey", [140, 140, 146]),
+    // 0.18.0
+    ("Snow", [246, 244, 240]),
 ];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

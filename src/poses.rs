@@ -190,7 +190,12 @@ fn uses_fists(weapon: Option<Weapon>) -> bool {
 /// Frames 1 and 2 breathe in slightly.
 fn idle(frame: usize, weapon: Option<Weapon>) -> Pose {
     let breathe = if frame == 1 || frame == 2 { 1.0 } else { 0.0 };
+    // the hair settles and lifts a touch with each breath; frame 3 blinks
+    let sway = [0.0, 0.08, 0.16, -0.04][frame % 4];
     let mut p = Pose {
+        hair_lift: sway,
+        hair_trail: sway * 0.5,
+        blink: frame == 3,
         front_leg: limb(5.0, 6.0 + breathe * 3.0),
         back_leg: limb(-5.0, 5.0 + breathe * 3.0),
         front_arm: limb(4.0 - breathe, 12.0 + breathe * 3.0),
@@ -250,6 +255,46 @@ fn battle(frame: usize, weapon: Option<Weapon>) -> Pose {
             p.back_arm.bend += breathe;
             p.front_arm.swing -= breathe * 0.5;
         }
+    }
+    p
+}
+
+/// Guarding (0.18.0, visual only). Frame 0 raises the guard, frames 1-3
+/// hold it, braced, with a small breath. Feet wide and planted, weight on
+/// the back foot, weapon (or forearms) held up across the body.
+fn block(frame: usize, weapon: Option<Weapon>) -> Pose {
+    let raise = frame == 0;
+    let breathe = [0.0, 0.0, 1.0, 0.5][frame % 4];
+    let mut p = Pose {
+        lean: if raise { 2.0 } else { -3.0 },
+        front_leg: limb(18.0, 16.0 + breathe * 2.0),
+        back_leg: limb(-20.0, 20.0 + breathe * 2.0),
+        // fists up in front of the face, forearms crossed toward the foe
+        front_arm: limb(if raise { 40.0 } else { 52.0 }, if raise { 110.0 } else { 118.0 } - breathe * 2.0),
+        back_arm: limb(if raise { 30.0 } else { 46.0 }, 130.0 - breathe * 2.0),
+        weapon: 70.0,
+        back_weapon: 70.0,
+        hair_lift: -0.1 + breathe * 0.05,
+        hair_trail: 0.1,
+        ..STAND
+    };
+    match weapon {
+        // blade held up and across, edge toward the foe
+        Some(Weapon::SwordShield) | Some(Weapon::WoodSword) | Some(Weapon::Club) | Some(Weapon::Stick) | Some(Weapon::Greatsword) | Some(Weapon::Katana) => {
+            p.front_arm = limb(if raise { 30.0 } else { 44.0 }, 96.0 - breathe * 2.0);
+            p.weapon = 64.0;
+        }
+        // staff held level across the body with both hands
+        Some(Weapon::Staff) => {
+            p.front_arm = limb(if raise { 36.0 } else { 48.0 }, 70.0 - breathe * 2.0);
+            p.back_arm = limb(40.0, 76.0);
+            p.weapon = 150.0;
+        }
+        Some(Weapon::Bow) => {
+            p.front_arm = limb(50.0, 60.0);
+            p.weapon = 120.0;
+        }
+        _ => {}
     }
     p
 }
@@ -697,6 +742,7 @@ pub fn pose_for(anim: Anim, frame: u8, weapon: Option<Weapon>) -> Pose {
         Anim::Hurt => hurt(),
         Anim::Dead => STAND,
         Anim::Climb => climb(f),
+        Anim::Block => block(f, weapon),
         Anim::Attack(m) => attack(m, f, weapon),
     }
 }

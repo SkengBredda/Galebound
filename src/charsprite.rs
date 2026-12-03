@@ -17,7 +17,7 @@
 //! Output: 96x96 RGBA, feet at (48, 88), facing right.
 
 use crate::pixel::{from3, light, mix, rgb, shadow, Canvas, Px, INK};
-use galebound_core::appearance::{Appearance, DYES, HAIR_COLORS, SKIN_TONES};
+use galebound_core::appearance::{Appearance, DYES, HAIR_COLORS, ORIGINAL_DYES, SKIN_TONES};
 use crate::poses::{pose_for, Limb, Plant, Pose, SwooshAt};
 use crate::stances::{self as st, Hand, Stance};
 use galebound_core::classes::{AttackKind, ClassId, Weapon};
@@ -27,14 +27,25 @@ pub const HEIGHT: i32 = 96;
 pub const FEET_X: i32 = 48;
 pub const FEET_Y: i32 = 88;
 
-// Bone lengths (sprite pixels).
-const THIGH: f32 = 14.0;
-const SHIN: f32 = 13.5;
+// Chibi proportions (0.18.0): a big head on a small, slim body, like the
+// reference art. The head and hair are about 45% of the character's height.
+// Every number below is in sprite pixels.
+//
+// Bone lengths.
+const THIGH: f32 = 10.5;
+const SHIN: f32 = 10.0;
 const ANKLE_H: f32 = 2.0; // ankle joint above the sole
-const UPPER: f32 = 8.5;
-const FORE: f32 = 8.0;
-const NECK_Y: f32 = 15.0; // neck base above pelvis
-const HEAD_Y: f32 = 24.0; // head centre above pelvis
+const UPPER: f32 = 6.8;
+const FORE: f32 = 6.4;
+/// The torso, its clothes, the neck and the shoulders are drawn in "torso
+/// units" (15 = the base of the neck). This squashes them to chibi height.
+const TY: f32 = 0.74;
+const NECK_Y: f32 = 15.0; // neck base above pelvis, in torso units
+const HEAD_Y: f32 = 33.0; // head centre above pelvis, in torso units
+/// How much shorter the legs and arms are than the bodies the fighting
+/// stances were measured on (stances.rs), so wide stances still fit.
+const LEG_K: f32 = (THIGH + SHIN) / 27.5;
+const ARM_K: f32 = (UPPER + FORE) / 16.5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Motion {
@@ -73,6 +84,10 @@ pub enum Anim {
     Talk,
     /// On a ladder / rope / vine (seen from the side, hands reaching up).
     Climb,
+    /// Guarding (0.18.0): braced feet, weapon or arms raised across the body.
+    /// Visual only - the game has no block action yet, so nothing in play
+    /// selects it; it is drawn for the sprite sheets and is ready for one.
+    Block,
 }
 
 impl Anim {
@@ -86,6 +101,7 @@ impl Anim {
             Anim::Hurt | Anim::Dead => 1,
             Anim::Talk => 4,
             Anim::Climb => 4,
+            Anim::Block => 4,
         }
     }
     pub fn fps(self) -> f32 {
@@ -94,6 +110,7 @@ impl Anim {
             Anim::Battle => 4.0,
             Anim::Run => 12.0,
             Anim::Talk => 5.0,
+            Anim::Block => 6.0,
             _ => 8.0,
         }
     }
@@ -191,6 +208,7 @@ impl Rig {
     }
     /// Torso-local point (x forward, y up from the pelvis) to sprite pixels.
     fn t(&self, x: f32, y: f32) -> P2 {
+        let y = y * TY;
         let r = self.lean.to_radians();
         let up = (r.sin(), -r.cos());
         let fwd = (r.cos(), r.sin());
@@ -217,13 +235,21 @@ fn build_arm(sh: P2, lean: f32, arm: Limb) -> Arm {
     Arm { sh, elbow: e, hand: h, fore_deg: fa }
 }
 
+/// Lowest point of a leg: the sole, the toe of the shoe when the heel is
+/// lifted (chunky chibi shoes), or the knee when kneeling.
+fn lowest_point(l: &Leg) -> f32 {
+    let (sn, cs) = l.foot_deg.to_radians().sin_cos();
+    let sole = l.ankle.1 + ANKLE_H * cs.max(0.3);
+    let toe = l.ankle.1 + ANKLE_H * cs + sn * 9.0;
+    sole.max(toe).max(l.knee.1 + 2.5)
+}
+
 fn build_rig(p: &Pose, fem: bool) -> Rig {
     // Legs relative to a pelvis at the origin, then plant on the ground.
     let fl0 = build_leg((1.2, 0.0), p.front_leg, p.front_foot);
     let bl0 = build_leg((-1.2, 0.0), p.back_leg, p.back_foot);
     let ground = FEET_Y as f32;
-    // Lowest point of a leg: the sole, or the knee when kneeling.
-    let drop_of = |l: &Leg| (l.ankle.1 + ANKLE_H * (l.foot_deg.to_radians().cos()).max(0.3)).max(l.knee.1 + 2.5);
+    let drop_of = lowest_point;
     let py = match p.plant {
         Plant::Lowest => ground - drop_of(&fl0).max(drop_of(&bl0)),
         Plant::Back => ground - drop_of(&bl0),
@@ -539,11 +565,15 @@ fn stance_pose(w: Weapon, s: &Stance, base: &Pose, fem: bool) -> Pose {
     // on the ground and lift it by the ankle's own height.
     // A lifted heel swings the ankle up and forward over the ball of the
     // foot, which is why the heel angle comes into where the ankle sits.
-    let sole = ANKLE_H / ST; // the ankle's height above the sole, in stance pixels
+    // Stances were measured on a taller body: shrink the leg and arm spots
+    // by how much shorter this body's limbs are (the weapon keeps its size).
+    let sl = ST * LEG_K;
+    let sa = ST * ARM_K;
+    let sole = ANKLE_H / sl; // the ankle's height above the sole, in stance pixels
     let leg = |foot: (f32, f32, f32), hip_x: f32| {
         let (sn, cs) = foot.2.to_radians().sin_cos();
         let ankle = (foot.0 + 30.0 - 30.0 * cs + sole * sn, foot.1 + 30.0 * sn + sole * cs);
-        let target = ((ankle.0 - s.dx) * ST - hip_x, (s.h - ankle.1) * ST);
+        let target = ((ankle.0 - s.dx) * sl - hip_x, (s.h - ankle.1) * sl);
         fold_leg((hip_x, 0.0), target)
     };
     let mut p = Pose {
@@ -560,14 +590,14 @@ fn stance_pose(w: Weapon, s: &Stance, base: &Pose, fem: bool) -> Pose {
     // feet, so the body has to be planted first.
     let r = build_rig(&p, fem);
     let ground = FEET_Y as f32;
-    let at = |x: f32, y: f32| (FEET_X as f32 + x * ST, ground - y * ST);
+    let at = |x: f32, y: f32| (FEET_X as f32 + x * sa, ground - y * sa);
     // The weapon points out of the front hand at angle `a` (0 = forward).
     let along = |a: f32, d: f32, perp: f32| {
         let (sn, cs) = a.to_radians().sin_cos();
         (d * cs + perp * sn, -d * sn + perp * cs)
     };
     let fixed = |h: Hand, sh: P2, drawn: (f32, f32)| match h {
-        Hand::At(x, y) => Some((sh.0 + (x - s.dx - drawn.0) * ST, sh.1 - (y - s.h - drawn.1) * ST)),
+        Hand::At(x, y) => Some((sh.0 + (x - s.dx - drawn.0) * sa, sh.1 - (y - s.h - drawn.1) * sa)),
         Hand::Reach(ang, f) => Some(add(sh, dir(90.0 + ang), (UPPER + FORE) * f)),
         _ => None,
     };
@@ -884,7 +914,7 @@ pub fn render(look: &Appearance, weapon: Option<Weapon>, anim: Anim, frame: u8) 
 }
 
 fn scarf_color(look: &Appearance) -> Px {
-    from3(DYES[(look.top_dye as usize + 2) % DYES.len()].1)
+    from3(DYES[(look.top_dye as usize % ORIGINAL_DYES + 2) % ORIGINAL_DYES].1)
 }
 
 // =================================================================== limbs
@@ -899,6 +929,8 @@ fn sleeve(top: u8) -> (f32, f32, f32) {
         5 => (1.0, 0.9, 0.6),   // breastplate undershirt
         6 => (1.0, 0.9, 1.0),   // scarf jacket
         8 => (0.6, 0.0, 0.7),   // adventurer's garb: short linen sleeves
+        9 => (0.62, 0.0, 0.9),  // training tee: loose short sleeves
+        10 => (0.5, 0.0, 0.6),  // fighter's harness: short undershirt sleeves
         _ => (0.0, 0.0, 0.0),   // none / crop top
     }
 }
@@ -933,6 +965,16 @@ fn draw_arm(c: &mut Canvas, look: &Appearance, pal: &Pal, a: &Arm, _back: bool) 
         // steel pauldron
         c.ellipse(a.sh.0, a.sh.1 + 0.5, 3.6, 2.8, rgb(168, 178, 196));
     }
+    if look.top == 10 {
+        // leather bracer from just below the elbow to the wrist, with a
+        // strap, and a small leather shoulder guard
+        let leather = rgb(132, 84, 50);
+        let b0 = lerp(a.elbow, a.hand, 0.3);
+        hem_seg(c, b0, a.hand, w_el + 1.2, w_wr + 1.4, leather);
+        let strap = lerp(a.elbow, a.hand, 0.62);
+        c.disc(strap.0, strap.1, (w_wr + 1.0) * 0.5, rgb(96, 58, 34));
+        c.ellipse(a.sh.0, a.sh.1 + 0.3, 3.2, 2.4, leather);
+    }
     // fist
     let fist = add(a.hand, dir(a.fore_deg), 1.0);
     c.disc(fist.0, fist.1, 3.1, skin);
@@ -950,6 +992,7 @@ fn pant(bottom: u8) -> Option<(f32, f32, f32)> {
         5 => Some((1.0, 0.95, 3.2)), // hakama (very wide)
         6 => Some((1.0, 0.92, 0.3)), // leggings
         7 => Some((1.08, 0.0, 2.6)), // baggy shorts past the knee
+        8 => Some((0.55, 0.0, 1.4)), // training shorts: loose, mid-thigh
         _ => None,                   // none / skirt
     }
 }
@@ -969,7 +1012,8 @@ fn shoe_shaft(shoes: u8) -> f32 {
 fn draw_leg(c: &mut Canvas, look: &Appearance, pal: &Pal, l: &Leg) {
     let skin = pal.skin;
     let fem = look.feminine();
-    let (w_hip, w_knee, w_calf, w_ank) = if fem { (7.4, 5.0, 5.6, 3.6) } else { (7.4, 5.6, 6.2, 4.0) };
+    // slim chibi legs
+    let (w_hip, w_knee, w_calf, w_ank) = if fem { (6.4, 4.2, 4.8, 3.2) } else { (6.6, 4.6, 5.2, 3.4) };
     seg(c, l.hip, l.knee, w_hip, w_knee, skin);
     // calf bulge on the back of the shin
     let calf = add(lerp(l.knee, l.ankle, 0.32), dir(l.shin_deg - 90.0), 0.6);
@@ -1003,10 +1047,10 @@ fn draw_leg(c: &mut Canvas, look: &Appearance, pal: &Pal, l: &Leg) {
         }
 
     }
-    draw_shoe(c, look.shoes, l);
+    draw_shoe(c, look.shoes, l, skin);
 }
 
-fn draw_shoe(c: &mut Canvas, style: u8, l: &Leg) {
+fn draw_shoe(c: &mut Canvas, style: u8, l: &Leg, skin: Px) {
     let f = l.foot_deg.to_radians();
     let t = (f.cos(), f.sin()); // toe direction
     let u = (f.sin(), -f.cos()); // foot "up"
@@ -1035,6 +1079,16 @@ fn draw_shoe(c: &mut Canvas, style: u8, l: &Leg) {
             let s = lerp(l.ankle, l.knee, shaft + 0.06);
             c.disc(s.0, s.1, 2.0, rgb(246, 246, 250));
         }
+    }
+    if style == 7 {
+        // barefoot: a small rounded foot with a toe bump, in skin
+        let foot = [pt(-2.6, 0.0), pt(5.6, 0.0), pt(6.2, 1.4), pt(5.0, 2.8), pt(1.0, 3.6), pt(-2.2, 3.6)];
+        c.poly(&foot, skin);
+        let toe = pt(5.2, 1.2);
+        c.disc(toe.0, toe.1, 1.2, skin);
+        let ankle = lerp(l.ankle, l.knee, 0.08);
+        c.disc(ankle.0, ankle.1, 2.0, skin);
+        return;
     }
     match style {
         2 => {
@@ -1116,6 +1170,14 @@ fn draw_torso(c: &mut Canvas, look: &Appearance, pal: &Pal, r: &Rig) {
         };
         poly(c, &[(-5.0 - wide, -3.0), (5.0 + wide, -3.0), (4.8, 2.2), (-4.8, 2.2)], col);
         poly(c, &[(-4.8, 1.4), (4.8, 1.4), (4.8, 2.4), (-4.8, 2.4)], shadow(col, 0.2));
+        if look.bottom == 8 {
+            // training shorts: a thick elastic waistband with a drawstring
+            poly(c, &[(-5.0, 0.2), (5.0, 0.2), (5.0, 2.8), (-5.0, 2.8)], shadow(col, 0.1));
+            poly(c, &[(-5.0, 2.0), (5.0, 2.0), (5.0, 2.8), (-5.0, 2.8)], light(col, 0.3));
+            let k = r.tw(2.8, 0.6);
+            c.set(k.0.round() as i32, k.1.round() as i32, shadow(col, 0.4));
+            c.set(k.0.round() as i32, k.1.round() as i32 + 1, shadow(col, 0.4));
+        }
     }
     // top
     let top = pal.top;
@@ -1203,6 +1265,48 @@ fn draw_torso(c: &mut Canvas, look: &Appearance, pal: &Pal, r: &Rig) {
             let knot = r.tw(2.6, -0.4);
             c.disc(knot.0, knot.1, 1.0, rgb(170, 136, 86));
         }
+        9 => {
+            // training tee: loose white tee, untucked over the waistband,
+            // with a round collar and a soft fold across the chest
+            let mut b = grow(&body, 0.7);
+            b[0].1 = -0.8;
+            b[1].1 = -0.8;
+            poly(c, &b, top);
+            poly(c, &[(-5.4, -0.8), (5.4, -0.8), (5.4, 0.2), (-5.4, 0.2)], shadow(top, 0.12));
+            poly(c, &[(-1.2, 15.4), (2.6, 15.4), (2.0, 14.0), (-0.6, 14.0)], shadow(top, 0.22));
+            let f1 = r.tw(-2.5, 9.0);
+            let f2 = r.tw(1.0, 7.5);
+            c.linef(f1, f2, shadow(top, 0.14));
+        }
+        10 => {
+            // fighter's harness: dyed undershirt, leather vest laced up the
+            // front, a strap across the chest and a studded belt
+            let leather = rgb(132, 84, 50);
+            let dark = rgb(96, 58, 34);
+            let mut b = grow(&body, 0.4);
+            b[0].1 = 0.6;
+            b[1].1 = 0.6;
+            poly(c, &b, top);
+            let mut v = grow(&body, 0.8);
+            v[0].1 = -1.6;
+            v[1].1 = -1.6;
+            let vest: Vec<(f32, f32)> = v.iter().map(|&(x, y)| (x, y.min(14.2))).collect();
+            poly(c, &vest, leather);
+            // the shirt shows in a V at the collar
+            poly(c, &[(0.0, 14.6), (3.6, 14.6), (1.8, 9.5)], top);
+            for i in 0..3 {
+                let lp = r.tw(1.8, 3.0 + i as f32 * 2.2);
+                c.set(lp.0.round() as i32, lp.1.round() as i32, rgb(226, 200, 150));
+            }
+            let s1 = r.tw(-4.8, 13.6);
+            let s2 = r.tw(4.6, 4.0);
+            c.linef(s1, s2, dark);
+            poly(c, &[(-5.4, -1.8), (5.4, -1.8), (5.4, 0.4), (-5.4, 0.4)], dark);
+            for x in [-3.0f32, 0.5, 3.6] {
+                let st = r.tw(x, -0.7);
+                c.set(st.0.round() as i32, st.1.round() as i32, rgb(214, 190, 120));
+            }
+        }
         7 => {
             // sport crop top (midriff shows, like the reference)
             let b: Vec<(f32, f32)> = body.iter().filter(|p| p.1 >= 7.5).cloned().collect();
@@ -1260,7 +1364,9 @@ fn draw_skirt(look: &Appearance, pal: &Pal, r: &Rig) -> Option<Canvas> {
 
 /// How much bigger the head (and hair) is drawn than the body's scale:
 /// big heads and big eyes give the characters their anime charm.
-const HEAD_K: f32 = 1.34;
+const HEAD_K: f32 = 1.78;
+/// See `strand`.
+const HAIR_LEN_K: f32 = 0.78;
 
 /// Draws head-relative shapes scaled up by `k` around the head centre `o`,
 /// so the head and every hairstyle grow together.
@@ -1303,19 +1409,30 @@ impl<'a> Hd<'a> {
 fn draw_head(c: &mut Hd, pal: &Pal, (hx, hy): P2) {
     let s = pal.skin;
     c.ellipse(hx - 0.5, hy - 0.6, 7.4, 7.0, s);
-    // 3/4 jaw and chin toward the front
-    c.poly(&[(hx - 4.5, hy + 2.0), (hx + 6.6, hy - 0.5), (hx + 7.4, hy + 2.6), (hx + 5.6, hy + 6.4), (hx + 2.8, hy + 7.8), (hx - 1.0, hy + 6.2)], s);
+    // 3/4 jaw and a soft, rounded chibi chin a little forward of centre
+    c.poly(&[(hx - 5.4, hy + 2.0), (hx + 6.4, hy - 0.5), (hx + 7.1, hy + 2.6), (hx + 5.4, hy + 5.8), (hx + 2.2, hy + 7.3), (hx - 2.0, hy + 6.4)], s);
     // nose
     c.set((hx + 7.6).round() as i32, (hy + 2.0).round() as i32, s);
     // ear
-    c.ellipse(hx - 2.6, hy + 1.6, 1.6, 2.2, shadow(s, 0.08));
+    c.ellipse(hx - 4.4, hy + 1.6, 1.5, 2.0, shadow(s, 0.08));
 }
 
 fn draw_face(c: &mut Canvas, pal: &Pal, face: u8, (hx, hy): P2, p: &Pose) {
     // Drawn at the scaled head size: big anime eyes (near eye 5x6, far eye
     // 2x5), each with a lash line, a dark pupil band and white highlights.
-    let x = (hx + 0.4).round() as i32;
-    let y = (hy - 2.2).round() as i32;
+    // The features were designed for a smaller head: FK scales them up to
+    // the chibi head, keeping one-pixel lines one pixel thick.
+    const FK: f32 = HEAD_K / 1.34;
+    let x = (hx + 0.4 * FK - 3.0).round() as i32;
+    let y = (hy - 2.2 * FK).round() as i32;
+    let sc = |d: i32| (d as f32 * FK).round() as i32;
+    let fr = |c: &mut Canvas, dx: i32, dy: i32, w: i32, h: i32, col: Px| {
+        let (x0, y0) = (x + sc(dx), y + sc(dy));
+        let w = if w == 1 { 1 } else { (x + sc(dx + w) - x0).max(1) };
+        let h = if h == 1 { 1 } else { (y + sc(dy + h) - y0).max(1) };
+        c.rect(x0, y0, w, h, col);
+    };
+    let fs = |c: &mut Canvas, dx: i32, dy: i32, col: Px| c.set(x + sc(dx), y + sc(dy), col);
     let white = rgb(255, 255, 255);
     let iris = pal.eye;
     let iris_lo = light(iris, 0.35);
@@ -1328,70 +1445,70 @@ fn draw_face(c: &mut Canvas, pal: &Pal, face: u8, (hx, hy): P2, p: &Pose) {
         let lo = light(col, 0.35);
         let pu = shadow(col, 0.55);
         // lash line, thicker toward the back, with a flick
-        c.rect(x, y, 6, 1, lash);
-        c.rect(x - 1, y - 1, 2, 1, lash);
-        c.set(x + 5, y + 1, lash);
+        fr(c, 0, 0, 6, 1, lash);
+        fr(c, -1, -1, 2, 1, lash);
+        fs(c, 5, 1, lash);
         // sclera at the back, iris filling the rest
-        c.rect(x, y + 1, 1, 5, white);
-        c.rect(x + 1, y + 1, 4, 5, col);
-        c.rect(x + 2, y + 2, 2, 3, pu);
-        c.rect(x + 1, y + 5, 4, 1, lo);
+        fr(c, 0, 1, 1, 5, white);
+        fr(c, 1, 1, 4, 5, col);
+        fr(c, 2, 2, 2, 3, pu);
+        fr(c, 1, 5, 4, 1, lo);
         // highlights
-        c.rect(x + 1, y + 1, 2, 2, white);
-        c.set(x + 4, y + 4, white);
+        fr(c, 1, 1, 2, 2, white);
+        fs(c, 4, 4, white);
         // lower lid
-        c.rect(x + 1, y + 6, 4, 1, shadow(pal.skin, 0.2));
+        fr(c, 1, 6, 4, 1, shadow(pal.skin, 0.2));
     };
     let far = |c: &mut Canvas, col: Px| {
-        c.rect(x + 7, y, 3, 1, lash);
-        c.rect(x + 8, y + 1, 2, 5, col);
-        c.set(x + 9, y + 3, shadow(col, 0.55));
-        c.set(x + 8, y + 1, white);
-        c.set(x + 8, y + 5, light(col, 0.35));
+        fr(c, 7, 0, 3, 1, lash);
+        fr(c, 8, 1, 2, 5, col);
+        fs(c, 9, 3, shadow(col, 0.55));
+        fs(c, 8, 1, white);
+        fs(c, 8, 5, light(col, 0.35));
     };
     let closed_line = |c: &mut Canvas| {
-        c.rect(x, y + 3, 6, 1, lash);
-        c.set(x + 5, y + 4, lash);
-        c.rect(x + 7, y + 3, 3, 1, lash);
+        fr(c, 0, 3, 6, 1, lash);
+        fs(c, 5, 4, lash);
+        fr(c, 7, 3, 3, 1, lash);
     };
     let happy = |c: &mut Canvas| {
         // ^ ^ smiling eyes
-        c.set(x, y + 4, lash);
-        c.set(x + 1, y + 3, lash);
-        c.rect(x + 2, y + 2, 2, 1, lash);
-        c.set(x + 4, y + 3, lash);
-        c.set(x + 5, y + 4, lash);
-        c.set(x + 7, y + 4, lash);
-        c.set(x + 8, y + 3, lash);
-        c.set(x + 9, y + 4, lash);
+        fs(c, 0, 4, lash);
+        fs(c, 1, 3, lash);
+        fr(c, 2, 2, 2, 1, lash);
+        fs(c, 4, 3, lash);
+        fs(c, 5, 4, lash);
+        fs(c, 7, 4, lash);
+        fs(c, 8, 3, lash);
+        fs(c, 9, 4, lash);
     };
     let brows = |c: &mut Canvas, angry: bool| {
         let bc = shadow(pal.hair, 0.3);
         if angry {
-            c.set(x, y - 4, lash);
-            c.rect(x + 1, y - 3, 2, 1, lash);
-            c.rect(x + 3, y - 2, 2, 1, lash);
-            c.rect(x + 7, y - 2, 2, 1, lash);
+            fs(c, 0, -4, lash);
+            fr(c, 1, -3, 2, 1, lash);
+            fr(c, 3, -2, 2, 1, lash);
+            fr(c, 7, -2, 2, 1, lash);
         } else {
-            c.rect(x + 1, y - 3, 4, 1, bc);
-            c.rect(x + 7, y - 3, 2, 1, bc);
+            fr(c, 1, -3, 4, 1, bc);
+            fr(c, 7, -3, 2, 1, bc);
         }
     };
     let cheeks = |c: &mut Canvas| {
-        c.rect(x - 1, y + 7, 3, 1, blush);
-        c.rect(x + 8, y + 7, 2, 1, blush);
+        fr(c, -1, 7, 3, 1, blush);
+        fr(c, 8, 7, 2, 1, blush);
     };
     // little nose shadow and the mouth line
-    c.set(x + 8, y + 8, skin_dk);
+    fs(c, 8, 8, skin_dk);
     if p.hurt {
         // > < eyes
         for (dx, dy) in [(1, 1), (2, 2), (3, 3), (2, 4), (1, 5)] {
-            c.set(x + dx, y + dy, lash);
+            fs(c, dx, dy, lash);
         }
         for (dx, dy) in [(9, 1), (8, 2), (7, 3), (8, 4), (9, 5)] {
-            c.set(x + dx, y + dy, lash);
+            fs(c, dx, dy, lash);
         }
-        c.rect(x + 5, y + 10, 3, 2, mouth_c);
+        fr(c, 5, 10, 3, 2, mouth_c);
         return;
     }
     let blink = p.blink;
@@ -1400,60 +1517,60 @@ fn draw_face(c: &mut Canvas, pal: &Pal, face: u8, (hx, hy): P2, p: &Pose) {
             // Calm
             if blink { closed_line(c) } else { near(c, iris); far(c, iris) }
             brows(c, false);
-            c.rect(x + 5, y + 10, 2, 1, skin_dk);
+            fr(c, 5, 10, 2, 1, skin_dk);
         }
         1 => {
             // Determined
             if blink { closed_line(c) } else { near(c, iris); far(c, iris) }
             brows(c, true);
-            c.rect(x + 5, y + 10, 3, 1, lash);
+            fr(c, 5, 10, 3, 1, lash);
         }
         2 => {
             // Cheerful
             happy(c);
             brows(c, false);
             cheeks(c);
-            c.rect(x + 5, y + 9, 3, 2, mouth_c);
-            c.rect(x + 5, y + 9, 3, 1, lash);
-            c.set(x + 6, y + 10, rgb(240, 130, 140));
+            fr(c, 5, 9, 3, 2, mouth_c);
+            fr(c, 5, 9, 3, 1, lash);
+            fs(c, 6, 10, rgb(240, 130, 140));
         }
         3 => {
             // Sleepy: heavy lids over the top half of the eyes
             near(c, iris);
             far(c, iris);
-            c.rect(x - 1, y, 7, 3, shadow(pal.skin, 0.06));
-            c.rect(x, y + 2, 6, 1, lash);
-            c.rect(x + 7, y, 3, 3, shadow(pal.skin, 0.06));
-            c.rect(x + 7, y + 2, 3, 1, lash);
-            c.rect(x + 5, y + 10, 2, 1, skin_dk);
+            fr(c, -1, 0, 7, 3, shadow(pal.skin, 0.06));
+            fr(c, 0, 2, 6, 1, lash);
+            fr(c, 7, 0, 3, 3, shadow(pal.skin, 0.06));
+            fr(c, 7, 2, 3, 1, lash);
+            fr(c, 5, 10, 2, 1, skin_dk);
         }
         4 => {
             // Fierce: narrowed red eyes, fang
             let red = rgb(206, 44, 56);
             near(c, red);
             far(c, red);
-            c.rect(x - 1, y, 7, 2, shadow(pal.skin, 0.04));
-            c.rect(x, y + 1, 6, 1, lash);
-            c.rect(x + 7, y, 3, 2, shadow(pal.skin, 0.04));
-            c.rect(x + 7, y + 1, 3, 1, lash);
+            fr(c, -1, 0, 7, 2, shadow(pal.skin, 0.04));
+            fr(c, 0, 1, 6, 1, lash);
+            fr(c, 7, 0, 3, 2, shadow(pal.skin, 0.04));
+            fr(c, 7, 1, 3, 1, lash);
             brows(c, true);
-            c.rect(x + 5, y + 10, 3, 1, lash);
-            c.set(x + 6, y + 11, white);
+            fr(c, 5, 10, 3, 1, lash);
+            fs(c, 6, 11, white);
         }
         _ => {
             // Sly wink
             near(c, iris);
-            c.set(x + 7, y + 4, lash);
-            c.rect(x + 8, y + 3, 2, 1, lash);
+            fs(c, 7, 4, lash);
+            fr(c, 8, 3, 2, 1, lash);
             brows(c, false);
             cheeks(c);
-            c.rect(x + 5, y + 10, 3, 1, lash);
-            c.set(x + 8, y + 9, lash);
+            fr(c, 5, 10, 3, 1, lash);
+            fs(c, 8, 9, lash);
         }
     }
     let _ = (iris_lo, pupil);
     if p.mouth && face != 2 {
-        c.rect(x + 5, y + 9, 3, 2, mouth_c);
+        fr(c, 5, 9, 3, 2, mouth_c);
     }
 }
 
@@ -1462,6 +1579,10 @@ fn draw_face(c: &mut Canvas, pal: &Pal, face: u8, (hx, hy): P2, p: &Pose) {
 /// positive = toward the back of the head.
 #[allow(clippy::too_many_arguments)]
 fn strand(c: &mut Hd, root: P2, len: f32, base: f32, p: &Pose, w0: f32, w1: f32, col: Px, curl: f32) -> Vec<P2> {
+    // Strand lengths were written for the smaller pre-chibi head. Long hair
+    // would trail far past the shorter body on the bigger head, so strands
+    // are kept to about the same on-screen length as before.
+    let len = len * HAIR_LEN_K;
     let mut pts = vec![root];
     let n = 4;
     let mut a = root;
@@ -1545,6 +1666,11 @@ fn back_hair(c: &mut Canvas, look: &Appearance, r: &Rig, pal: &Pal, p: &Pose) {
                 pnt = (pnt.0 - 0.6 - p.hair_trail * 0.8, pnt.1 + 2.6 - p.hair_lift * 1.6);
             }
         }
+        10 => {
+            // layered side-sweep: the mass behind the neck, so the nape
+            // layers read as hair from every angle
+            c.poly(&[(hx - 9.0, hy - 4.0), (hx - 2.0, hy - 4.0), (hx - 2.0, hy + 5.0), (hx - 6.0, hy + 7.4), (hx - 9.4, hy + 3.0)], dark);
+        }
         8 => {
             // long locs: separate twisted ropes hanging from the crown down the back
             for i in 0..9 {
@@ -1567,14 +1693,20 @@ fn front_hair(c: &mut Hd, look: &Appearance, pal: &Pal, r: &Rig, p: &Pose) {
     let lite = light(col, 0.15);
     // Cap over the skull, leaving the face open.
     let mut cap = Canvas::new(c.c.w, c.c.h);
-    let bump = if look.hair == 9 { 1.0 } else { 0.0 };
+    let bump = match look.hair {
+        9 => 1.0,
+        10 => 0.9,
+        _ => 0.0,
+    };
     Hd { c: &mut cap, o: c.o, k: c.k }.ellipse(hx - 1.0, hy - 2.4, 8.6 + bump, 7.0 + bump, col);
     for y in 0..cap.h {
         for x in 0..cap.w {
             let fx = (x as f32 + 0.5 - hx) / c.k;
             let fy = (y as f32 + 0.5 - hy) / c.k;
-            let face = fx > -1.2 && fy > -2.6 + (fx * 0.12).max(0.0);
-            let below_ear = fx > -4.0 && fy > 1.0;
+            // the face is turned three-quarters toward the camera, so the
+            // opening in the hair starts well behind the eyes
+            let face = fx > -3.0 && fy > -2.6 + (fx * 0.12).max(0.0);
+            let below_ear = fx > -5.8 && fy > 1.4;
             if face || below_ear {
                 cap.px[(y * cap.w + x) as usize] = [0, 0, 0, 0];
             }
@@ -1644,6 +1776,49 @@ fn front_hair(c: &mut Hd, look: &Appearance, pal: &Pal, r: &Rig, p: &Pose) {
             strand_edged(c, (hx + 1.0, hy - 7.0), 7.0, -35.0, p, 2.6, 2.0, col, 0.0);
             strand_edged(c, (hx + 4.0, hy - 6.5), 6.0, -40.0, p, 2.4, 1.8, dark, 0.0);
             strand_edged(c, (hx - 3.0, hy - 4.0), 15.0, 4.0, p, 2.8, 2.0, light(col, 0.08), 0.6);
+        }
+        10 => {
+            // Layered Side-Sweep (0.18.0), after the reference art: a full,
+            // rounded mass of layers that end in soft points. The back
+            // layers point down and back, a cowlick flicks up on the crown,
+            // the fringe sweeps across the brow toward the front in separate
+            // pointed locks, and a long lock hangs in front of the ear.
+            let tr = p.hair_trail * 2.4;
+            let lf = p.hair_lift * 2.4;
+            // back layers, top to nape (tips move with the wind)
+            let back = [
+                ((-6.5, -8.4), (-3.0, -9.8), (-10.5 - tr, -11.0 - lf), lite),
+                ((-8.8, -5.5), (-6.0, -8.8), (-12.8 - tr, -7.6 - lf), col),
+                ((-9.6, -1.6), (-8.8, -6.0), (-12.8 - tr, -2.6 - lf * 0.8), dark),
+                ((-9.4, 2.4), (-9.6, -2.4), (-12.6 - tr, 3.6 - lf * 0.6), col),
+                ((-7.6, 5.0), (-9.4, 1.0), (-10.0 - tr * 0.8, 7.8 - lf * 0.5), dark),
+                ((-5.4, 5.4), (-8.0, 3.6), (-6.6 - tr * 0.6, 8.8 - lf * 0.4), col),
+            ];
+            for (a, b, t, cl) in back {
+                tri(c, a, b, t, cl);
+            }
+            // cowlick on the crown
+            tri(c, (-3.0, -9.4), (1.5, -9.8), (-2.0 - tr * 0.5, -13.0 - lf), lite);
+            tri(c, (0.5, -9.6), (4.0, -8.8), (3.5, -11.6 - lf * 0.6), col);
+            // side-swept fringe: pointed locks from the parting down over
+            // the brow, each one further forward than the last
+            let fringe = [
+                ((-3.6, -6.0), (0.2, -6.6), (-0.8, 2.2), col),
+                ((-0.6, -6.6), (3.2, -6.4), (3.0, 1.0), lite),
+                ((2.4, -6.4), (5.8, -5.6), (6.2, 2.0), col),
+                ((5.0, -5.8), (7.6, -4.4), (8.6, 2.8), dark),
+                ((6.8, -5.0), (8.6, -2.8), (9.6, 3.6), col),
+            ];
+            for (a, b, t, cl) in fringe {
+                tri(c, a, b, t, cl);
+            }
+            // lock in front of the ear, down to the jaw
+            c.poly(&[(hx - 6.2, hy - 5.0), (hx - 3.4, hy - 5.4), (hx - 3.6, hy + 2.0), (hx - 4.6 - tr * 0.3, hy + 6.4)], dark);
+            c.poly(&[(hx - 5.6, hy - 5.0), (hx - 3.8, hy - 5.2), (hx - 4.2, hy + 1.6), (hx - 4.8 - tr * 0.3, hy + 5.0)], col);
+            // strand lines through the mass
+            for (a, b) in [((-5.0, -8.0), (-9.0, -3.0)), ((-2.0, -9.0), (-7.0, 1.0)), ((1.0, -9.0), (2.0, -4.0))] {
+                c.taper((hx + a.0, hy + a.1), (hx + b.0, hy + b.1), 0.5, 0.3, dark);
+            }
         }
         9 => {
             // short curls: bumpy outline
@@ -2182,8 +2357,19 @@ fn render_dead(look: &Appearance, pal: &Pal) -> Canvas {
 
 /// Frame index for looping animations.
 pub fn frame_for_loop(anim: Anim, t: f32) -> u8 {
-    ((t * anim.fps()) as u32 % anim.frames() as u32) as u8
+    let step = (t * anim.fps()) as u32;
+    match anim {
+        // Breathe in and out three times, then blink once (idle frame 3 is
+        // the blink), so blinking is occasional rather than every second.
+        Anim::Idle => IDLE_ORDER[step as usize % IDLE_ORDER.len()],
+        // Raise the guard once, then hold it, breathing (frames 1-3).
+        Anim::Block => if step == 0 { 0 } else { 1 + ((step - 1) % 3) as u8 },
+        _ => (step % anim.frames() as u32) as u8,
+    }
 }
+
+/// The order idle frames play in (also written into the sprite-sheet JSON).
+pub const IDLE_ORDER: [u8; 12] = [0, 1, 2, 1, 0, 1, 2, 1, 0, 1, 2, 3];
 
 /// Frame index of an attack from its phase.
 pub fn attack_frame(phase: galebound_core::sim::AttackPhase, phase_progress: f32) -> u8 {
@@ -2207,7 +2393,7 @@ mod tests {
     ];
 
     fn all_anims() -> Vec<Anim> {
-        let mut v = vec![Anim::Idle, Anim::Battle, Anim::Run, Anim::JumpUp, Anim::Fall, Anim::Dodge, Anim::Hurt, Anim::Dead, Anim::Talk];
+        let mut v = vec![Anim::Idle, Anim::Battle, Anim::Run, Anim::JumpUp, Anim::Fall, Anim::Dodge, Anim::Hurt, Anim::Dead, Anim::Talk, Anim::Block];
         for m in MOTIONS {
             v.push(Anim::Attack(m));
         }
@@ -2302,7 +2488,7 @@ mod tests {
                     }
                     let p = final_pose(&Appearance::default(), Some(w), a, f);
                     let r = build_rig(&p, false);
-                    let lowest = r.fl.ankle.1.max(r.bl.ankle.1) + ANKLE_H;
+                    let lowest = lowest_point(&r.fl).max(lowest_point(&r.bl));
                     assert!((lowest - FEET_Y as f32).abs() < 2.5 + p.lift.abs(), "{:?} {:?} f{}: lowest foot at {} but the ground is {}", w, a, f, lowest, FEET_Y);
                 }
             }
@@ -2317,7 +2503,7 @@ mod tests {
                 for w in [None, Some(Weapon::Gauntlets), Some(Weapon::SwordShield)] {
                     let p = pose_for(a, f, w);
                     let r = build_rig(&p, false);
-                    let lowest = (r.fl.ankle.1).max(r.bl.ankle.1) + ANKLE_H;
+                    let lowest = lowest_point(&r.fl).max(lowest_point(&r.bl));
                     assert!((lowest - FEET_Y as f32).abs() < 1.6 + p.lift, "{:?} f{} foot at {}", a, f, lowest);
                 }
             }
@@ -2408,7 +2594,7 @@ mod tests {
         }
         for w in [None, Some(Weapon::Gauntlets)] {
             let battle = build_rig(&final_pose(&look, w, Anim::Battle, 0), false);
-            assert!(battle.fa.hand.1 < battle.pelvis.1 - 8.0, "{:?} battle fists should be up", w);
+            assert!(battle.fa.hand.1 < battle.pelvis.1 - 8.0 * TY, "{:?} battle fists should be up", w);
         }
     }
 

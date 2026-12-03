@@ -83,6 +83,7 @@ pub fn anim_code(a: Anim) -> u32 {
         Anim::Talk => 7,
         Anim::Climb => 8,
         Anim::Battle => 9,
+        Anim::Block => 10,
         Anim::Attack(m) => 16 + MOTIONS.iter().position(|x| *x == m).unwrap_or(0) as u32,
     }
 }
@@ -98,6 +99,7 @@ pub fn anim_from_code(c: u32) -> Anim {
         7 => Anim::Talk,
         8 => Anim::Climb,
         9 => Anim::Battle,
+        10 => Anim::Block,
         c if c >= 16 => Anim::Attack(MOTIONS.get((c - 16) as usize).copied().unwrap_or(Motion::Jab)),
         _ => Anim::Idle,
     }
@@ -108,7 +110,7 @@ mod tests {
     use super::*;
     #[test]
     fn anim_codes_roundtrip() {
-        let mut all = vec![Anim::Idle, Anim::Run, Anim::JumpUp, Anim::Fall, Anim::Dodge, Anim::Hurt, Anim::Dead, Anim::Talk, Anim::Climb, Anim::Battle];
+        let mut all = vec![Anim::Idle, Anim::Run, Anim::JumpUp, Anim::Fall, Anim::Dodge, Anim::Hurt, Anim::Dead, Anim::Talk, Anim::Climb, Anim::Battle, Anim::Block];
         all.extend(MOTIONS.iter().map(|m| Anim::Attack(*m)));
         for a in all {
             assert_eq!(anim_from_code(anim_code(a)), a);

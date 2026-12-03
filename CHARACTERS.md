@@ -36,6 +36,9 @@ To see them, run `preview-poses.bat`, or
 | Where an attack hits, how hard, how fast | `core/src/classes.rs` (`attack_def_raw`) |
 | Which pose each class uses for each attack | `motion_for` near the top of `src/charsprite.rs` |
 | How a body, hair, clothes or weapon is drawn | `src/charsprite.rs` (more advanced) |
+| Body proportions (head size, leg and arm length) | constants at the top of `src/charsprite.rs` |
+| The guard / block animation | `block()` in `src/poses.rs` |
+| Player sprite sheets: outfits, rows, timing | `src/player_sheets.rs` |
 
 ## Reading a pose
 
@@ -127,3 +130,125 @@ leg angles) so the weapon still lands inside it.
 3. Add its 4 frames in `attack()` in `src/poses.rs` (copy a similar one).
 4. Use it for a class in `motion_for` in `src/charsprite.rs`.
 5. Run `preview-poses.bat`.
+
+## Chibi proportions (0.18.0)
+
+Characters are drawn chibi style: a big head on a small, slim body, with
+the head and hair about 45% of the height. The numbers live at the top of
+`src/charsprite.rs`:
+
+| Constant | What it does |
+|---|---|
+| `THIGH`, `SHIN` | leg bone lengths |
+| `UPPER`, `FORE` | arm bone lengths |
+| `TY` | squashes the torso, its clothes and the shoulders (1.0 = the old height) |
+| `HEAD_Y` | how high the head sits above the hips |
+| `HEAD_K` | how big the head and hair are drawn (the face grows with it) |
+| `HAIR_LEN_K` | keeps long hair from trailing too far on the bigger head |
+
+Fighting stances (`stances.rs`) were measured on a taller body; they shrink
+automatically with the legs and arms (`LEG_K`, `ARM_K`), so you don't need
+to edit them. After changing a proportion, run `preview-poses.bat` and then
+`export-spine.bat`.
+
+## Player sprite sheets
+
+`export-spine.bat` (or `export-spine.sh`) also draws ready-made sprite
+sheets of the player characters: two body types (masculine, feminine) times
+four outfits (training, adventurer, fighter, mage). They go to
+`assets/player_sheets`, which the game builds in, with a copy in
+`spine/player_sheets`.
+
+Each folder holds:
+
+- `character.png` - the sheet: 4 columns x 5 rows of 96x96 frames (384x480),
+  transparent background.
+- `character.json` - every frame's position, how long it shows, the
+  animation's speed and whether it loops, the pivot (the feet, at 48, 88),
+  and the class and weapon it shows.
+- `preview.png` - the sheet at 2x with its grid, labels and ground line.
+- `animations/` - each row on its own.
+
+| Row | Animation | Frames |
+|---|---|---|
+| 0 | idle | breathe, breathe in, breathe in, blink |
+| 1 | light attack | wind-up, **hit**, follow-through, recovery |
+| 2 | heavy attack | wind-up, **hit**, follow-through, recovery |
+| 3 | block | raise guard, hold, hold, hold |
+| 4 | jump | take-off, rising, falling, landing |
+
+`assets/player_sheets/previews` has a preview per body type, one per outfit
+(both bodies side by side), the full contact sheet of every frame, and
+masculine next to feminine frame by frame.
+
+### How the game uses them
+
+`sprites::character` (the one place every character is drawn) first asks
+`player_sheets::frame` for the frame. A sheet is used when the character's
+look is *exactly* one of the outfit presets and they hold that outfit's
+class weapon, for the animations the sheet has (idle, the standing light
+and heavy attacks, jump and fall). Everything else - any other look,
+running, climbing, other attacks - is drawn by the renderer as before, so
+every look the creator can make still works. The **Outfit** button in the
+character creator puts a preset on.
+
+The sheets are drawn by the same renderer, so they look identical to it.
+The point is that you can paint over a `character.png` in any paint program
+(keep it 384x480 and the feet on the line) and the game will use your
+version. If you do, skip the "match the renderer" check at the end of
+export-spine, and don't re-export over your painting.
+
+The block row is visual only: the game has no block action yet, so nothing
+in play shows it. When one is added, give the player a state for it and
+return `Anim::Block` from `player_anim` in `src/render.rs`.
+
+### Adding an outfit
+
+1. If it needs new clothes, add their names to the **end** of the lists in
+   `core/src/appearance.rs` (never in the middle: saved characters store
+   numbers, and inserting would change everyone's clothes). Draw them in
+   `src/charsprite.rs`: sleeves in `sleeve()`, trouser legs in `pant()`,
+   the body part in `draw_torso()`, shoes in `draw_shoe()`. Clothes are
+   drawn on the bones, so they follow every animation by themselves.
+2. Add an entry to `OUTFITS` in `src/player_sheets.rs` (folder name, class,
+   clothes and dye names).
+3. Make an empty file at
+   `assets/player_sheets/masculine/<name>/character.png` and the same for
+   `feminine`, and add their two lines to `EMBEDDED`.
+4. Run `export-spine.bat`. It draws the sheets, then checks them.
+
+### Adding an animation row
+
+Add a name to `Row` and `ROW_ORDER` in `src/player_sheets.rs`, say which
+animation each of its cells shows in `cell_anim`, raise `ROWS`, and run
+`export-spine.bat`. If the animation is new, add it to `Anim` in
+`charsprite.rs` and its poses to `pose_for` in `poses.rs` first.
+
+### The checks
+
+`cargo test` checks every sheet in `assets/player_sheets`:
+
+- it is 384x480 and has all 20 frames (no empty cells);
+- the background is transparent (corners clear, not half the cell filled);
+- nothing solid touches a cell's edge (hair, limbs, clothes or a weapon cut
+  off, or spilling into the next frame);
+- the body is centred on the feet column, grounded frames stand on the
+  ground line and airborne frames stay above it;
+- `character.json` says exactly what `src/player_sheets.rs` says.
+
+`sheets_match_the_renderer` (run by export-spine) also checks that the
+sheets match what the renderer draws now.
+
+### Regenerating everything
+
+```
+export-spine.bat
+```
+
+or by hand:
+
+```
+cargo test -p galebound --release export_player_sheets -- --ignored --nocapture
+cargo test -p galebound --release player_sheets
+cargo build --release
+```
