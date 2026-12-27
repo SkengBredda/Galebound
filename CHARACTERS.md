@@ -41,6 +41,10 @@ strips into `moves_preview` (one picture per class) and all the effects into
 | A class's idle, habit, run, jump, fall, dodge or double jump | its `Body` in `src/moves.rs` |
 | An attack or ability | `keys` in `src/moves.rs` |
 | Slashes, impacts and shockwaves of a class | `style` in `src/flourish.rs` |
+| A class's outfit (hat, cape, armour, coat) | `src/outfits.rs` |
+| An outfit's two colours | `CLASS_OUTFITS` in `core/src/appearance.rs` |
+| Shading and outlines | `cel` and `colour_line` in `src/charsprite.rs` |
+| Eyes | `near` and `far` in `draw_face`, and `EYE_COLORS`, in `src/charsprite.rs` |
 | Talking, climbing, getting hurt | `src/poses.rs` |
 | How long the battle stance lasts after a fight | `BATTLE_STANCE_SECONDS` at the top of `src/poses.rs` |
 | Where an attack hits, how hard, how fast | `core/src/classes.rs` (`attack_def_raw`) |
@@ -147,6 +151,15 @@ leg angles) so the weapon still lands inside it.
 4. Use it for a class in `motion_for`, or for an ability in `skill_motion`,
    both in `src/moves.rs`.
 5. Run `preview-moves.bat`.
+
+## Class outfits (0.20.0)
+
+`src/outfits.rs` draws one full outfit per class, in layers: `behind` (capes
+and packs), `leg`, `chest`, `hem` (coat tails and skirts), `arm`, `head` and
+`mask`. Each layer lists the classes one by one, so to change the Gambler's
+hat, find `Gambler` in `head`. The top of the file explains the measurements.
+Run `preview-moves.bat` to see every outfit in every move, and
+`cargo test -p galebound every_outfit` to check nothing is cut off.
 
 ## Chibi proportions (0.18.0)
 

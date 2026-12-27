@@ -168,6 +168,8 @@ pub struct CharacterSave {
     pub marks: u32,
     /// Owned cosmetic ids, and which hat / back cosmetic is worn (0 = none).
     pub cosmetics: Vec<String>,
+    /// Wear the class's own outfit: 0 no, 1 in its own colours, 2 in your dyes.
+    pub class_outfit: u8,
     pub cos_hat: u8,
     pub cos_back: u8,
     pub attendance: crate::achievements::Attendance,
@@ -228,6 +230,7 @@ impl CharacterSave {
             achievements: Vec::new(),
             marks: 0,
             cosmetics: Vec::new(),
+            class_outfit: 1,
             cos_hat: 0,
             cos_back: 0,
             attendance: Default::default(),
@@ -270,7 +273,7 @@ impl CharacterSave {
         self.inventory.equip[EquipSlot::Weapon.index()] = Some(items::starter_weapon(self.class).to_string());
     }
     /// How the character looks in the world: their outfit with gear on
-    /// top, and any exclusive cosmetics over that.
+    /// top (or their class's outfit), and any exclusive cosmetics over that.
     pub fn worn_look(&self) -> Appearance {
         use crate::items::{EquipSlot, Look};
         let mut l = self.look;
@@ -290,6 +293,12 @@ impl CharacterSave {
                 (EquipSlot::Back, Look::Back(b)) => l.back = b,
                 _ => {}
             }
+        }
+        // the class's own outfit covers the lot
+        if let (1.., Some(top)) = (self.class_outfit, crate::appearance::outfit_index(self.class, self.job)) {
+            let o = crate::appearance::CLASS_OUTFITS[(top - crate::appearance::CLASS_TOPS_FROM) as usize];
+            let (main, second) = if self.class_outfit == 1 { (o.2, o.3) } else { (self.look.top_dye, self.look.bottom_dye) };
+            l = Appearance { top, top_dye: main, bottom_dye: second, bottom: 1, shoes: 0, hat: 0, back: 0, ..l };
         }
         if self.cos_hat != 0 {
             l.hat = self.cos_hat;
@@ -451,6 +460,7 @@ pub fn encode_character(c: &CharacterSave) -> String {
     if !c.cosmetics.is_empty() {
         kv("cosmetics", c.cosmetics.join(","));
     }
+    kv("class_outfit", c.class_outfit.to_string());
     kv("cos_worn", format!("{},{}", c.cos_hat, c.cos_back));
     kv("attendance", format!("{},{}", c.attendance.last_day, c.attendance.count));
     for cr in crate::crafting::CRAFTS {
@@ -639,6 +649,7 @@ pub fn decode_account(text: &str) -> Result<Account, String> {
                 "achievements" => c.achievements = v.split(',').filter(|x| crate::achievements::achievement(x).is_some()).map(String::from).collect(),
                 "marks" => c.marks = pu(&v),
                 "cosmetics" => c.cosmetics = v.split(',').filter(|x| crate::achievements::cosmetic(x).is_some()).map(String::from).collect(),
+                "class_outfit" => c.class_outfit = (pu(&v) as u8).min(2),
                 "cos_worn" => {
                     if let Some((h, b)) = v.split_once(',') {
                         c.cos_hat = pu(h) as u8;
@@ -905,5 +916,27 @@ mod tests {
         over.characters.push(CharacterSave::new("Spare", Appearance::default()));
         let back = decode_account(&encode_account(&over)).unwrap();
         assert_eq!(back.characters.len(), MAX_CHARACTERS);
+    }
+
+    /// A class outfit shows by default, keeps your dyes if you ask, and
+    /// taking it off shows your gear again. The choice is saved.
+    #[test]
+    fn class_outfits_go_on_and_off() {
+        use crate::appearance::outfit_index;
+        let mut c = CharacterSave::new("Kit", Appearance { top_dye: 7, bottom_dye: 3, ..Default::default() });
+        c.inventory.equip[crate::items::EquipSlot::Torso.index()] = Some("novice_garb".into());
+        assert_eq!(c.worn_look().top, 8, "a Novice wears the garb");
+        c.class = ClassId::Vanguard;
+        let l = c.worn_look();
+        assert_eq!((Some(l.top), l.top_dye), (outfit_index(ClassId::Vanguard, None), 1));
+        assert_eq!(Appearance::decode(&l.encode()), Some(l), "other players see it");
+        c.job = Some(crate::jobs::Job::Paladin);
+        c.class_outfit = 2;
+        c.cos_hat = 10;
+        let l = c.worn_look();
+        assert_eq!((Some(l.top), l.top_dye, l.bottom_dye, l.hat), (outfit_index(c.class, c.job), 7, 3, 10));
+        c.class_outfit = 0;
+        assert_eq!(c.worn_look().top, 8);
+        assert_eq!(decode_character(&encode_character(&c)).unwrap().class_outfit, 0);
     }
 }

@@ -1,6 +1,9 @@
 //! Character appearance: indices into option lists. The renderer turns these
 //! into shapes; this module only holds the data and the option names.
 
+use crate::classes::ClassId;
+use crate::jobs::Job;
+
 pub const HAIR_STYLES: &[&str] = &[
     "Windswept Spikes",
     "Short Bob",
@@ -50,7 +53,63 @@ pub const TOPS: &[&str] = &[
     // 0.18.0
     "Training Tee",
     "Fighter's Harness",
+    // 0.20.0: one whole outfit per class (src/outfits.rs draws them), worn
+    // automatically and never offered in the creator
+    "Vanguard's Plate",
+    "Duskblade's Leathers",
+    "Stormfist's Vest",
+    "Windrunner's Greens",
+    "Aethermancer's Robe",
+    "Gunslinger's Duster",
+    "Berserker's Pelts",
+    "Paladin's Holy Plate",
+    "Surge Monk's Robe",
+    "Warlord's Lamellar",
+    "Umbral Shinobi Garb",
+    "Soul Reaper's Shroud",
+    "Witch Hunter's Greatcoat",
+    "Beast Master's Furs",
+    "Oracle's Vestments",
+    "Gambler's Tailcoat",
+    "Engineer's Overalls",
+    "Sniper's Field Gear",
 ];
+
+/// Where the class outfits start in `TOPS`.
+pub const CLASS_TOPS_FROM: u8 = 11;
+
+/// Who each class outfit belongs to, in the order they have in `TOPS`, and
+/// the dyes it comes in: (main cloth, second cloth), as positions in `DYES`.
+pub const CLASS_OUTFITS: [(ClassId, Option<Job>, u8, u8); 18] = [
+    (ClassId::Vanguard, None, 1, 4),
+    (ClassId::Duskblade, None, 6, 2),
+    (ClassId::Stormfist, None, 1, 10),
+    (ClassId::Windrunner, None, 0, 5),
+    (ClassId::Aethermancer, None, 6, 7),
+    (ClassId::Gunslinger, None, 2, 4),
+    (ClassId::Vanguard, Some(Job::Berserker), 2, 8),
+    (ClassId::Vanguard, Some(Job::Paladin), 1, 5),
+    (ClassId::Stormfist, Some(Job::SurgeMonk), 3, 2),
+    (ClassId::Stormfist, Some(Job::Warlord), 2, 8),
+    (ClassId::Duskblade, Some(Job::UmbralNinja), 8, 2),
+    (ClassId::Duskblade, Some(Job::SoulReaper), 8, 6),
+    (ClassId::Windrunner, Some(Job::WitchHunter), 8, 2),
+    (ClassId::Windrunner, Some(Job::BeastMaster), 0, 9),
+    (ClassId::Aethermancer, Some(Job::Oracle), 6, 10),
+    (ClassId::Aethermancer, Some(Job::Gambler), 6, 8),
+    (ClassId::Gunslinger, Some(Job::Engineer), 7, 3),
+    (ClassId::Gunslinger, Some(Job::Sniper), 0, 4),
+];
+
+/// Whose outfit is number `i`?
+pub fn class_of_outfit(i: usize) -> Option<(ClassId, Option<Job>)> {
+    CLASS_OUTFITS.get(i).map(|o| (o.0, o.1))
+}
+
+/// The `top` that is this class's outfit (Novices have none of their own).
+pub fn outfit_index(class: ClassId, job: Option<Job>) -> Option<u8> {
+    CLASS_OUTFITS.iter().position(|o| (o.0, o.1) == (class, job)).map(|i| CLASS_TOPS_FROM + i as u8)
+}
 
 /// Index 0 = none (underwear).
 pub const BOTTOMS: &[&str] = &[
@@ -216,6 +275,13 @@ impl Slot {
             Slot::Skin => SKIN_TONES.len(),
         }
     }
+    /// How many of them the creator offers.
+    pub fn choices(self) -> usize {
+        match self {
+            Slot::Top => CLASS_TOPS_FROM as usize,
+            _ => self.count(),
+        }
+    }
     pub fn option_name(self, i: usize) -> &'static str {
         match self {
             Slot::Body => BODIES[i],
@@ -262,7 +328,7 @@ impl Appearance {
         }
     }
     pub fn cycle(&mut self, s: Slot, delta: i32) {
-        let n = s.count() as i32;
+        let n = s.choices() as i32;
         let v = (self.get(s) as i32 + delta).rem_euclid(n);
         self.set(s, v as u8);
     }
@@ -286,11 +352,11 @@ impl Appearance {
             if s == Slot::Body {
                 continue;
             }
-            let v = (rng.next_u32() as usize % s.count()) as u8;
+            let v = (rng.next_u32() as usize % s.choices()) as u8;
             self.set(s, v);
         }
         if self.top == 0 {
-            self.top = 1 + (rng.next_u32() % (TOPS.len() as u32 - 1)) as u8;
+            self.top = 1 + (rng.next_u32() % (CLASS_TOPS_FROM as u32 - 1)) as u8;
         }
         if self.bottom == 0 {
             self.bottom = 1 + (rng.next_u32() % (BOTTOMS.len() as u32 - 1)) as u8;
@@ -373,6 +439,23 @@ mod tests {
             let mut a = Appearance { body: 1, ..Default::default() };
             a.randomize(&mut r);
             assert!(a.top != 0 && a.bottom != 0 && a.body == 1);
+            assert!(a.top < CLASS_TOPS_FROM, "class outfits are earned, not picked");
+        }
+    }
+
+    /// Every class and advanced class has exactly one outfit.
+    #[test]
+    fn every_class_has_an_outfit() {
+        assert_eq!(CLASS_TOPS_FROM as usize + CLASS_OUTFITS.len(), TOPS.len());
+        for &c in crate::classes::ALL_CLASSES {
+            assert_eq!(outfit_index(c, None).is_some(), c != ClassId::Novice, "{:?}", c);
+        }
+        for &j in crate::jobs::ALL_JOBS {
+            assert!(outfit_index(j.info().base, Some(j)).is_some(), "{:?}", j);
+        }
+        let mut seen = std::collections::HashSet::new();
+        for o in CLASS_OUTFITS {
+            assert!(seen.insert((o.0, o.1)) && (o.2 as usize) < DYES.len() && (o.3 as usize) < DYES.len());
         }
     }
 }

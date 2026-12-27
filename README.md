@@ -175,6 +175,10 @@ earring goes into whichever of its two slots is free; drag it onto a slot to
 choose. Quartermaster Hesper sells a Lv 8 piece for every slot, the tutorial
 quests hand out Lv 1 novice pieces, and monsters drop the rest.
 
+**Class outfits.** Every class and advanced class has its own outfit, worn
+automatically. The Class outfit button in the Character window switches between the
+class's colours, your own dyes, and off (which shows your gear).
+
 **Roads and hunting grounds.** Each class town is reached by its own road
 from Wayfarer's Crossroads (Lv 10-13), and every town has a hunting ground
 past its east gate:
@@ -412,6 +416,7 @@ src/         the client (macroquad): rendering, UI, input
   pixel.rs     CPU pixel canvas: exact shapes, per-part outlines, shading
   moves.rs     THE MOVE BOOK: how each class stands, runs and fights (start here)
   flourish.rs  each class's own slash and impact effects
+  outfits.rs   each class's outfit
   poses.rs     the animation book: poses everyone shares
   charsprite.rs draws characters from the poses: skeleton, body, clothes, hair
   art.rs       enemies, props, terrain tiles, parallax backgrounds

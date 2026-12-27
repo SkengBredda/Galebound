@@ -7,6 +7,63 @@ so the whole history is in one place.
 
 ---
 
+## 0.20.0 – A new art style, and an outfit for every class
+*27 December 2026*
+
+Main game. Update everyone at the same time (see the note at the bottom).
+
+**Changed: a softer, brighter art style**
+- Every character, NPCs included, is drawn with softer shading. Shadows lean
+  toward plum instead of grey, so colours stay rich.
+- Outlines are a deep shade of whatever they go round, not plain black.
+- Eyes are bigger and glossier, and each hair colour has its own eye colour.
+- The Vanguard's shield is a proper crested shield.
+- The chibi proportions, hairstyles and all the 0.19.0 animations are kept.
+
+**Added: class outfits**
+- Every class and advanced class now has a full outfit of its own, put on
+  automatically when you become that class:
+  - **Vanguard:** plate armour, winged circlet and red cape.
+  - **Berserker:** horned helmet, furs and bare arms. **Paladin:** white and
+    gold plate with a golden sun behind the head.
+  - **Duskblade:** leathers, mask and long scarf. **Umbral Ninja:** black
+    garb, steel headband and red scarf. **Soul Reaper:** ragged hooded cloak
+    and a skull mask.
+  - **Stormfist:** open vest and lightning headband. **Surge Monk:** straw
+    hat, robe and prayer beads. **Warlord:** red and gold armour, plumed
+    helmet and war banners.
+  - **Windrunner:** feathered cap, green tunic and quiver. **Witch Hunter:**
+    tall buckled hat and black greatcoat. **Beast Master:** a wolf's-head
+    hood, furs and a tail.
+  - **Aethermancer:** floppy star hat and wide-sleeved robe. **Oracle:** veil,
+    white and violet robes and a ring of stars. **Gambler:** top hat with a
+    card in the band, and a tailcoat.
+  - **Gunslinger:** wide-brimmed hat and long red duster. **Engineer:** hard
+    cap with goggles, overalls and a boiler on the back. **Sniper:** green
+    beret, headset and field cloak.
+- A Novice's Adventurer's Garb now has a red neckerchief.
+- **Choose how you wear it:** open the Character window and press the
+  **Class outfit** button. It switches between the class's own colours, your own
+  Top and Bottom Dye, and off. Off shows your armour and helmet as before.
+- Hats and back items bought with Gale Marks are worn over the outfit.
+- Outfits are only for looks. Armour gives the same stats either way.
+
+**Where the ideas came from:** everything is drawn by the game's own code.
+The general look (glossy eyes, bold hats and capes, plum shadows) was inspired
+by reference pictures. None of their artwork is in the game.
+
+**Tests**
+- 139 in the rules engine (up from 137), 9 end-to-end on the server, 27 on the
+  drawing side (up from 26).
+- New: every class has exactly one outfit; an outfit goes on, keeps your dyes
+  if you ask, comes off, and is saved; and every outfit stays inside its frame
+  and shows the eyes, on both bodies, in every move its class has.
+
+**Note for mixed versions:** an older game shows different clothes on a player
+wearing a class outfit until it is updated.
+
+---
+
 ## 0.19.0 – Every class moves its own way
 *27 December 2026*
 

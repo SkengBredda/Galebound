@@ -23,6 +23,10 @@ use crate::poses::{pose_for, Limb, Plant, Pose};
 use crate::stances::{self as st, Hand, Stance};
 use galebound_core::classes::Weapon;
 
+#[path = "outfits.rs"]
+mod outfits;
+use outfits::Fit;
+
 pub const SIZE: i32 = 96;
 pub const HEIGHT: i32 = 96;
 pub const FEET_X: i32 = 48;
@@ -760,6 +764,12 @@ struct Pal {
     under_trim: Px,
 }
 
+/// The eye colour that sets off each hair colour (same order as HAIR_COLORS).
+const EYE_COLORS: [[u8; 3]; 11] = [
+    [64, 132, 240], [74, 178, 104], [66, 146, 240], [56, 186, 128], [152, 104, 232], [236, 158, 60],
+    [226, 172, 62], [216, 92, 186], [58, 178, 190], [196, 126, 62], [112, 112, 236],
+];
+
 fn palette(look: &Appearance) -> Pal {
     let hair = from3(HAIR_COLORS[look.hair_color as usize].1);
     let fem = look.feminine();
@@ -768,46 +778,67 @@ fn palette(look: &Appearance) -> Pal {
         hair,
         top: from3(DYES[look.top_dye as usize].1),
         bottom: from3(DYES[look.bottom_dye as usize].1),
-        eye: mix(shadow(hair, 0.3), rgb(74, 46, 92), 0.45),
+        eye: from3(EYE_COLORS[look.hair_color as usize % EYE_COLORS.len()]),
         under: if fem { rgb(222, 216, 242) } else { rgb(120, 140, 184) },
         under_trim: if fem { rgb(224, 120, 156) } else { rgb(236, 238, 246) },
     }
 }
 
-/// Three-tone cel shading of one part layer: dark band on the back/lower
-/// edges, a highlight on the top/front edge (light from the upper front).
+/// Shadows lean toward plum, which keeps a colour rich as it darkens.
+fn plum(c: Px, k: f32) -> Px {
+    let g = (c[0] as f32 * 0.3 + c[1] as f32 * 0.59 + c[2] as f32 * 0.11) / 255.0;
+    let t = [84.0 * g + 34.0, 26.0 * g + 14.0, 112.0 * g + 44.0];
+    let f = |v: u8, b: f32| (v as f32 * (1.0 - k) + b * k) as u8;
+    [f(c[0], t[0]), f(c[1], t[1]), f(c[2], t[2]), c[3]]
+}
+/// Soft shading of one part layer: up to three steps down to the lower back
+/// edge and two up to the top front edge (light from the upper front).
 fn cel(c: &mut Canvas) {
     let src = c.clone();
+    let depth = |x: i32, y: i32, dx: i32, dy: i32, most: i32| (1..=most).find(|d| !src.opaque(x + dx * d, y + dy * d)).unwrap_or(most + 1);
     for y in 0..c.h {
         for x in 0..c.w {
             let p = src.get(x, y);
-            if p[3] == 0 {
-                continue;
-            }
-            let open = |dx: i32, dy: i32| !src.opaque(x + dx, y + dy);
+            if p[3] == 0 { continue; }
+            let dark = depth(x, y, 0, 1, 6).min(depth(x, y, -1, 1, 5)).min(depth(x, y, -1, 0, 4) + 1);
+            let lit = depth(x, y, 0, -1, 4).min(depth(x, y, 1, -1, 3));
+            let thick = depth(x, y, 0, 1, 12) + depth(x, y, 0, -1, 12) > 12;
             let i = (y * c.w + x) as usize;
-            if open(-1, 0) || open(0, 1) || open(-1, 1) {
-                c.px[i] = shadow(p, 0.32);
-            } else if open(-2, 0) || open(0, 2) {
-                c.px[i] = shadow(p, 0.16);
-            } else if open(0, -1) || open(1, -1) {
-                c.px[i] = light(p, 0.22);
-            }
+            c.px[i] = if dark == 1 { plum(p, 0.38) } else if dark == 2 { plum(p, 0.2) } else if thick && dark <= 5 { plum(p, 0.12) }
+                else if lit == 1 { light(p, 0.36) } else if lit == 2 && thick { light(p, 0.2) } else { p };
         }
     }
 }
+/// An outline in a deep shade of whatever it goes round, not plain black.
+fn colour_line(c: &Canvas) -> Canvas {
+    let mut out = c.clone();
+    for y in 0..c.h {
+        for x in 0..c.w {
+            if c.opaque(x, y) { continue; }
+            let (mut sum, mut n) = ([0u32; 3], 0);
+            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                if c.opaque(x + dx, y + dy) { let q = c.get(x + dx, y + dy); for k in 0..3 { sum[k] += q[k] as u32; } n += 1; }
+            }
+            if n > 0 {
+                let m = [(sum[0] / n) as u8, (sum[1] / n) as u8, (sum[2] / n) as u8, 255];
+                out.px[(y * c.w + x) as usize] = mix(mix(m, [34, 12, 48, 255], 0.8), INK, 0.2);
+            }
+        }
+    }
+    out
+}
 
-/// Draw `part` with shading and an ink outline onto `out`.
+/// Draw `part` with shading and an outline onto `out`.
 fn stamp(out: &mut Canvas, mut part: Canvas, dim: f32) {
     if dim > 0.0 {
         for p in part.px.iter_mut() {
             if p[3] > 0 {
-                *p = shadow(*p, dim);
+                *p = plum(*p, dim);
             }
         }
     }
     cel(&mut part);
-    out.draw(&part.outlined(INK), 0, 0);
+    out.draw(&colour_line(&part), 0, 0);
 }
 
 /// A clothing segment: rounded at the joint end, flat at the hem.
@@ -904,6 +935,18 @@ fn draw_pose(look: &Appearance, pal: &Pal, weapon: Option<Weapon>, p: &Pose) -> 
     let r = build_rig(p, look.feminine());
     let mut out = Canvas::new(SIZE, HEIGHT);
     let new = || Canvas::new(SIZE, HEIGHT);
+    let fit = Fit::of(look, pal, &r, p);
+    let tuck = |c: &mut Canvas| {
+        if let (Some(y), 0) = (fit.as_ref().and_then(|f| f.tuck_above()), look.hat) {
+            // (a ponytail streaming out behind stays)
+            for py in 0..y.max(0.0) as i32 {
+                let all = (py as f32) < r.head.1 - 8.0 * HEAD_K;
+                for px in if all { 0 } else { (r.head.0 - 8.6 * HEAD_K) as i32 }..SIZE {
+                    c.px[(py * SIZE + px.max(0)) as usize] = [0, 0, 0, 0];
+                }
+            }
+        }
+    };
 
     let wd = dir(r.fa.fore_deg + p.weapon);
     let mut wc = new();
@@ -912,7 +955,7 @@ fn draw_pose(look: &Appearance, pal: &Pal, weapon: Option<Weapon>, p: &Pose) -> 
     }
     let mut wcs = wc.clone();
     cel(&mut wcs);
-    let weapon_layer = wcs.outlined(INK);
+    let weapon_layer = colour_line(&wcs);
     // A weapon resting on the shoulder, or wound up behind the head, goes
     // behind everything so it never crosses the face.
     let over_shoulder = wd.0 < -0.12 && wd.1 < 0.1 && weapon != Some(Weapon::HandCannon);
@@ -927,10 +970,16 @@ fn draw_pose(look: &Appearance, pal: &Pal, weapon: Option<Weapon>, p: &Pose) -> 
         draw_back(&mut c, look, pal, &r, p);
         stamp(&mut out, c, 0.0);
     }
+    if let (Some(f), 0) = (&fit, look.back) {
+        let mut c = new();
+        f.behind(&mut c);
+        stamp(&mut out, c, 0.0);
+    }
     // 1. Hair behind the body
     {
         let mut c = new();
         back_hair(&mut c, look, &r, pal, p);
+        tuck(&mut c);
         if winged {
             stamp(&mut out, c, 0.0);
             c = new();
@@ -958,7 +1007,10 @@ fn draw_pose(look: &Appearance, pal: &Pal, weapon: Option<Weapon>, p: &Pose) -> 
     // 2. Back arm (far side, dimmed)
     {
         let mut c = new();
-        draw_arm(&mut c, look, pal, &r.ba, true);
+        match &fit {
+            Some(f) => f.arm(&mut c, &r.ba),
+            None => draw_arm(&mut c, look, pal, &r.ba, true),
+        }
         if weapon == Some(Weapon::TwinDaggers) {
             dagger(&mut Hd { c: &mut c, o: r.ba.hand, k: weapon_scale(Weapon::TwinDaggers) }, r.ba.hand, dir(r.ba.fore_deg + p.back_weapon));
         }
@@ -978,23 +1030,36 @@ fn draw_pose(look: &Appearance, pal: &Pal, weapon: Option<Weapon>, p: &Pose) -> 
     // 3. Back leg
     {
         let mut c = new();
-        draw_leg(&mut c, look, pal, &r.bl);
+        match &fit {
+            Some(f) => f.leg(&mut c, &r.bl),
+            None => draw_leg(&mut c, look, pal, &r.bl),
+        }
         stamp(&mut out, c, 0.18);
     }
     // 4. Torso (body, underwear, top, waistband)
     {
         let mut c = new();
-        draw_torso(&mut c, look, pal, &r);
+        match &fit {
+            Some(f) => f.chest(&mut c),
+            None => draw_torso(&mut c, look, pal, &r),
+        }
         stamp(&mut out, c, 0.0);
     }
     // 5. Front leg
     {
         let mut c = new();
-        draw_leg(&mut c, look, pal, &r.fl);
+        match &fit {
+            Some(f) => f.leg(&mut c, &r.fl),
+            None => draw_leg(&mut c, look, pal, &r.fl),
+        }
         stamp(&mut out, c, 0.0);
     }
     // 6. Skirts / robe hems hang over both legs and follow them
-    if let Some(c) = draw_skirt(look, pal, &r) {
+    if let Some(f) = &fit {
+        let mut c = new();
+        f.hem(&mut c);
+        stamp(&mut out, c, 0.0);
+    } else if let Some(c) = draw_skirt(look, pal, &r) {
         stamp(&mut out, c, 0.0);
     }
     // 6b. Shield on the far arm: over the body so it can be seen. At rest it
@@ -1025,9 +1090,21 @@ fn draw_pose(look: &Appearance, pal: &Pal, weapon: Option<Weapon>, p: &Pose) -> 
                 draw_hat(&mut h, look, pal, r.head, p);
             }
         }
+        tuck(&mut c);
         stamp(&mut out, c, 0.0);
-        draw_face(&mut out, pal, look.face, r.head, p);
         hair_shine(&mut out, look, pal, r.head);
+        draw_face(&mut out, pal, look.face, r.head, p);
+        if let Some(f) = &fit {
+            let mut c = new();
+            if f.mask(&mut Hd { c: &mut c, o: r.head, k: HEAD_K }) {
+                stamp(&mut out, c, 0.0);
+            }
+            if look.hat == 0 {
+                let mut c = new();
+                f.head(&mut Hd { c: &mut c, o: r.head, k: HEAD_K });
+                stamp(&mut out, c, 0.0);
+            }
+        }
     }
     // 8. A shield held out in front
     if let (Some(c), true) = (shield_layer, bash) {
@@ -1040,7 +1117,10 @@ fn draw_pose(look: &Appearance, pal: &Pal, weapon: Option<Weapon>, p: &Pose) -> 
             out.draw(&weapon_layer, 0, 0);
         }
         let mut c = new();
-        draw_arm(&mut c, look, pal, &r.fa, false);
+        match &fit {
+            Some(f) => f.arm(&mut c, &r.fa),
+            None => draw_arm(&mut c, look, pal, &r.fa, false),
+        }
         if matches!(weapon, Some(Weapon::Gauntlets) | Some(Weapon::Nunchucks)) {
             gauntlet(&mut c, r.fa.hand);
         }
@@ -1403,6 +1483,9 @@ fn draw_torso(c: &mut Canvas, look: &Appearance, pal: &Pal, r: &Rig) {
             poly(c, &[(-5.2, -1.2), (5.2, -1.2), (5.2, 0.4), (-5.2, 0.4)], rgb(196, 162, 108));
             let knot = r.tw(2.6, -0.4);
             c.disc(knot.0, knot.1, 1.0, rgb(170, 136, 86));
+            // a red neckerchief
+            poly(c, &[(-4.8, 13.2), (5.0, 13.0), (4.6, 16.6), (-4.6, 16.8)], rgb(222, 56, 72));
+            poly(c, &[(1.0, 13.4), (4.8, 13.4), (3.4, 9.6)], rgb(222, 56, 72));
         }
         9 => {
             // training tee: loose white tee, untucked over the waistband,
@@ -1592,30 +1675,31 @@ fn draw_face(c: &mut Canvas, pal: &Pal, face: u8, (hx, hy): P2, p: &Pose) {
     let skin_dk = shadow(pal.skin, 0.38);
     let mouth_c = rgb(150, 56, 66);
     let blush = mix(pal.skin, rgb(244, 120, 140), 0.45);
+    // big glossy eyes: dark at the top, glowing at the bottom, wet highlights
     let near = |c: &mut Canvas, col: Px| {
-        let lo = light(col, 0.35);
-        let pu = shadow(col, 0.55);
-        // lash line, thicker toward the back, with a flick
-        fr(c, 0, 0, 6, 1, lash);
-        fr(c, -1, -1, 2, 1, lash);
-        fs(c, 5, 1, lash);
-        // sclera at the back, iris filling the rest
-        fr(c, 0, 1, 1, 5, white);
-        fr(c, 1, 1, 4, 5, col);
-        fr(c, 2, 2, 2, 3, pu);
-        fr(c, 1, 5, 4, 1, lo);
-        // highlights
-        fr(c, 1, 1, 2, 2, white);
-        fs(c, 4, 4, white);
-        // lower lid
-        fr(c, 1, 6, 4, 1, shadow(pal.skin, 0.2));
+        let line = rgb(52, 22, 58);
+        let (ex, ey) = (x - 1, y);
+        c.rect(ex, ey - 1, 9, 2, line); c.set(ex - 1, ey, line); c.set(ex - 1, ey - 1, line); c.set(ex + 8, ey + 1, line);
+        c.rect(ex, ey + 1, 2, 7, white); c.rect(ex, ey + 1, 2, 1, rgb(206, 200, 232));
+        for r in 0..8 {
+            let q = match r { 0 | 1 => shadow(col, 0.62), 2 | 3 => shadow(col, 0.3), 4 | 5 => col, 6 => light(col, 0.35), _ => light(col, 0.6) };
+            let (a, w) = if r == 7 { (3, 4) } else { (2, 6) };
+            c.rect(ex + a, ey + 1 + r, w, 1, q);
+        }
+        c.rect(ex + 4, ey + 3, 3, 3, shadow(col, 0.7));
+        c.rect(ex + 2, ey + 2, 3, 2, white); c.set(ex + 2, ey + 4, white); c.set(ex + 3, ey + 4, white);
+        c.set(ex + 6, ey + 6, white); c.set(ex + 5, ey + 7, light(col, 0.8));
+        c.rect(ex + 2, ey + 9, 5, 1, plum(pal.skin, 0.3));
     };
     let far = |c: &mut Canvas, col: Px| {
-        fr(c, 7, 0, 3, 1, lash);
-        fr(c, 8, 1, 2, 5, col);
-        fs(c, 9, 3, shadow(col, 0.55));
-        fs(c, 8, 1, white);
-        fs(c, 8, 5, light(col, 0.35));
+        let line = rgb(52, 22, 58);
+        let (ex, ey) = (x + sc(7), y);
+        c.rect(ex, ey - 1, 4, 2, line);
+        for r in 0..7 {
+            let q = match r { 0 | 1 => shadow(col, 0.62), 2 | 3 => shadow(col, 0.3), 4 => col, _ => light(col, 0.4) };
+            c.rect(ex + 1, ey + 1 + r, 3, 1, q);
+        }
+        c.rect(ex + 1, ey + 2, 1, 2, white);
     };
     let closed_line = |c: &mut Canvas| {
         fr(c, 0, 3, 6, 1, lash);
@@ -2491,10 +2575,14 @@ fn gauntlet(c: &mut Canvas, hand: P2) {
 }
 
 fn shield(c: &mut Canvas, at: P2) {
-    c.ellipse(at.0, at.1, 7.6, 9.4, rgb(206, 160, 66));
-    c.ellipse(at.0, at.1, 6.0, 7.8, rgb(64, 112, 190));
-    c.ellipse(at.0 - 1.4, at.1 - 2.0, 2.6, 3.6, rgb(104, 156, 226));
-    c.disc(at.0, at.1, 2.2, rgb(242, 206, 98));
+    let gold = rgb(244, 186, 74);
+    let blue = rgb(40, 104, 214);
+    let q = |dx: f32, dy: f32| (at.0 + dx, at.1 + dy);
+    c.poly(&[q(-8.6, -9.6), q(0.0, -11.6), q(8.6, -9.6), q(8.2, 2.0), q(0.0, 12.4), q(-8.2, 2.0)], gold);
+    c.poly(&[q(-6.6, -7.8), q(0.0, -9.4), q(6.6, -7.8), q(6.2, 1.4), q(0.0, 9.6), q(-6.2, 1.4)], blue);
+    c.poly(&[q(-6.6, -7.8), q(0.0, -9.4), q(0.0, 9.6), q(-6.2, 1.4)], rgb(78, 150, 244));
+    c.poly(&[q(0.0, -6.6), q(3.6, -1.0), q(0.0, 5.0), q(-3.6, -1.0)], rgb(250, 240, 214));
+    c.poly(&[q(0.0, -3.8), q(1.8, -1.0), q(0.0, 2.2), q(-1.8, -1.0)], rgb(226, 62, 74));
 }
 
 // =================================================================== defeated pose
@@ -2797,6 +2885,44 @@ mod tests {
         }
     }
 
+    /// Every class outfit, on both bodies, through every move its class has,
+    /// stays inside the canvas and still shows the eyes when standing.
+    #[test]
+    fn every_outfit_fits_in_every_move() {
+        use galebound_core::appearance::{CLASS_OUTFITS, CLASS_TOPS_FROM};
+        let bad: Vec<String> = std::thread::scope(|sc| {
+            let runs: Vec<_> = CLASS_OUTFITS
+                .iter()
+                .enumerate()
+                .map(|(i, &(class, job, top_dye, bottom_dye))| {
+                    sc.spawn(move || {
+                        let mut bad = Vec::new();
+                        let w = Some(job.map(|j| j.info().weapon).unwrap_or(class.info().weapon));
+                        for body in 0..2 {
+                            let look = Appearance { body, hair: 6, top: CLASS_TOPS_FROM + i as u8, top_dye, bottom_dye, ..Default::default() };
+                            for a in anims_of(w) {
+                                for f in 0..a.frames() {
+                                    let b = render(&look, w, a, f).bounds().unwrap();
+                                    if b.0 < 1 || b.1 < 1 || b.2 > SIZE - 2 || b.3 > HEIGHT - 2 {
+                                        bad.push(format!("{:?} {:?} body {} {:?} f{} touches the edge {:?}", class, job, body, a, f, b));
+                                    }
+                                }
+                            }
+                            let c = render(&look, None, Anim::Idle, 0);
+                            let white = c.px.iter().filter(|p| **p == [255, 255, 255, 255]).count();
+                            if white < 8 {
+                                bad.push(format!("{:?} {:?} body {}: the eyes are covered", class, job, body));
+                            }
+                        }
+                        bad
+                    })
+                })
+                .collect();
+            runs.into_iter().flat_map(|r| r.join().unwrap()).collect()
+        });
+        assert!(bad.is_empty(), "{} problems:\n{}", bad.len(), bad[..bad.len().min(40)].join("\n"));
+    }
+
     /// A weapon resting on the floor rests on it, not in it.
     #[test]
     fn weapons_rest_on_the_ground() {
@@ -2970,15 +3096,16 @@ mod sheet {
     fn preview_outfit(class: ClassId, job: Option<galebound_core::jobs::Job>) -> Appearance {
         use galebound_core::appearance::{HAIR_COLORS, SKIN_TONES};
         let i = job.map(|j| 7 + j as u8).unwrap_or(class as u8);
+        let (top_dye, bottom_dye) = galebound_core::appearance::CLASS_OUTFITS.iter().find(|o| (o.0, o.1) == (class, job)).map(|o| (o.2, o.3)).unwrap_or((5, 1));
         Appearance {
             body: i % 2,
             hair: [0, 1, 6, 8, 2, 3, 5, 6, 4, 9, 7, 2, 10, 11, 12, 1, 3, 13, 5, 0][i as usize % 20],
             hair_color: (i * 3 + 1) % HAIR_COLORS.len() as u8,
             face: i % 6,
-            top: 1 + (i * 2) % 7,
-            top_dye: (i * 5 + 1) % 10,
+            top: galebound_core::appearance::outfit_index(class, job).unwrap_or(8),
+            top_dye,
             bottom: 1 + (i * 3) % 6,
-            bottom_dye: (i * 7 + 4) % 10,
+            bottom_dye,
             shoes: 1 + i % 5,
             skin: (i * 3) % SKIN_TONES.len() as u8,
             ..Default::default()

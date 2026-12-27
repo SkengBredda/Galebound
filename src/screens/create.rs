@@ -208,7 +208,7 @@ impl CreateScreen {
                 self.look.cycle(slot, -1);
             }
             let v = self.look.get(slot) as usize;
-            let label = format!("{}  ({}/{})", slot.option_name(v), v + 1, slot.count());
+            let label = format!("{}  ({}/{})", slot.option_name(v), v + 1, slot.choices());
             gfx::text_centered(&label, rx + rw * 0.5, ay + 6.0, 16.0, widgets::ink());
             if widgets::arrow_button(&ui, rx + rw - 52.0, ay, 26.0, false) {
                 self.look.cycle(slot, 1);

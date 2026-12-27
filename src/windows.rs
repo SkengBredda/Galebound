@@ -460,7 +460,7 @@ impl Windows {
                     sim.spend_ap(st);
                 }
             }
-            yy += 34.0;
+            yy += 30.0;
         }
         // derived
         yy += 4.0;
@@ -477,6 +477,13 @@ impl Windows {
             ("Critical Chance", format!("{:.1}%", d.crit_chance)),
             ("Critical Damage", format!("{}%", d.crit_damage.round() as i32)),
         ];
+        // the class's own outfit: its colours, your dyes, or show your gear
+        if galebound_core::appearance::outfit_index(sim.save.class, sim.save.job).is_some() {
+            let label = ["Class outfit: off", "Class outfit: class colours", "Class outfit: my dyes"][sim.save.class_outfit as usize % 3];
+            if widgets::button(ui, x + 24.0, y + h - 46.0, w - 48.0, 28.0, label, ButtonStyle::Secondary, true) {
+                sim.cycle_class_outfit();
+            }
+        }
         for (i, (k, v)) in rows.iter().enumerate() {
             let cx = x + 24.0 + (i % 2) as f32 * 168.0;
             let cy = yy + (i / 2) as f32 * 40.0;

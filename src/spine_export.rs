@@ -517,7 +517,7 @@ fn build_parts(body: u8, skin_tone: u8, hair_color: u8, top_dye: u8, bottom_dye:
     }
 
     // --- body and tops: the torso and both arm bones, one set per top
-    for (i, name) in TOPS.iter().enumerate() {
+    for (i, name) in TOPS.iter().enumerate().take(galebound_core::appearance::CLASS_TOPS_FROM as usize) {
         let look = Appearance { top: i as u8, ..base };
         let pal = palette(&look);
         let skin = if i == 0 { "default".to_string() } else { format!("top/{}", name) };

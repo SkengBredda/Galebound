@@ -3266,6 +3266,13 @@ impl Sim {
         Ok(())
     }
 
+    /// Class outfit: off, in the class's colours, in your own dyes.
+    pub fn cycle_class_outfit(&mut self) {
+        self.save.class_outfit = (self.save.class_outfit + 1) % 3;
+        self.look_changed = true;
+        self.wants_save = true;
+    }
+
     pub fn wearing_cosmetic(&self, id: &str) -> bool {
         match crate::achievements::cosmetic(id).map(|c| c.kind) {
             Some(crate::achievements::CosmeticKind::Hat(h)) => self.save.cos_hat == h,
@@ -4738,6 +4745,7 @@ mod tests {
         assert!(s.buy_cosmetic("cos_halo").is_err(), "80 marks needed");
         s.save.marks = s.save.marks.max(30);
         s.buy_cosmetic("cos_flower_crown").unwrap();
+        s.save.class_outfit = 0;
         assert_eq!(s.save.worn_look().hat, 9, "worn over the gear");
         s.save.inventory.equip[EquipSlot::Helmet.index()] = Some("iron_helm".into());
         assert_eq!(s.save.worn_look().hat, 9);
