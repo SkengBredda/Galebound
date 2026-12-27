@@ -142,6 +142,9 @@ pub struct CharacterSave {
     pub stats: MainStats,
     /// Unspent ability points.
     pub ap: u32,
+    /// Abilities raised above level 1: (ability id, level). The skill points
+    /// left to spend are worked out from this (`skills::points_left`).
+    pub skill_levels: Vec<(String, u32)>,
     pub inventory: Inventory,
     pub hotbar: Vec<HotbarSlot>,
     pub hp: f32,
@@ -212,6 +215,7 @@ impl CharacterSave {
             gold: 0,
             stats: stats::START_STATS,
             ap: 0,
+            skill_levels: Vec::new(),
             inventory,
             hotbar,
             hp: -1.0, // -1 = full on load
@@ -243,6 +247,10 @@ impl CharacterSave {
             hide_done_quests: false,
             vault_clears: 0,
         }
+    }
+    /// The level of one ability (1 until skill points are put into it).
+    pub fn skill_level(&self, id: &str) -> u32 {
+        self.skill_levels.iter().find(|s| s.0 == id).map(|s| s.1).unwrap_or(1)
     }
     /// The level of one craft.
     pub fn craft_level(&self, c: crate::crafting::Craft) -> u32 {
@@ -427,6 +435,9 @@ pub fn encode_character(c: &CharacterSave) -> String {
     kv("gold", c.gold.to_string());
     kv("stats", format!("{},{},{},{}", c.stats.str, c.stats.dex, c.stats.int, c.stats.luk));
     kv("ap", c.ap.to_string());
+    for (id, lv) in &c.skill_levels {
+        kv("skill", format!("{},{}", id, lv));
+    }
     for st in &c.inventory.slots {
         kv("item", format!("{},{}", st.id, st.count));
     }
@@ -608,6 +619,14 @@ pub fn decode_account(text: &str) -> Result<Account, String> {
                     }
                 }
                 "ap" => c.ap = pu(&v),
+                "skill" => {
+                    if let Some((id, lv)) = v.split_once(',') {
+                        let lv = pu(lv).min(crate::skills::MAX_SKILL_LEVEL);
+                        if lv > 1 && crate::skills::skill(id).is_some() && c.skill_level(id) == 1 {
+                            c.skill_levels.push((id.to_string(), lv));
+                        }
+                    }
+                }
                 "item" => {
                     if let Some((id, n)) = v.split_once(',') {
                         c.inventory.add(id, pu(n));
@@ -805,6 +824,7 @@ mod tests {
         c.class = ClassId::Stormfist;
         c.stats.dex = 30;
         c.ap = 4;
+        c.skill_levels = vec![("power_strike".into(), 3), ("meteor".into(), 10)];
         c.inventory.add("elixir", 2);
         c.inventory.add("chain_shirt", 1);
         c.inventory.equip[EquipSlot::Ring2.index()] = Some("copper_ring".into());

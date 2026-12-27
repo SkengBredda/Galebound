@@ -124,7 +124,7 @@ Crossroads**, walk to a class town and talk to its instructor. Changing class
 refunds every ability point so you can rebuild around the new main stats,
 gives you the class weapon, unlocks its abilities and hands you a **Skill
 Reset Coupon** (bound to you) - use it from your bag any time to refund every
-spent ability point again.
+spent ability point and skill point again.
 
 | Class | Role | Weapon | Main stats | Town |
 |---|---|---|---|---|
@@ -147,6 +147,15 @@ and have cooldowns; consumables can go on the bar too. Open Abilities (`B`)
 and drag an ability onto a slot (or click it to fill the first empty slot);
 drag slots to reorder, right-click to clear. New abilities are placed on the
 bar automatically when learned.
+
+**Ability levels.** You get 1 **skill point** every level (separate from the
+ability points that raise your stats). In the Abilities window press **+**
+next to an ability to raise it, up to level 10. Each level makes it stronger:
+attacks and turrets do 5% more damage, buffs and heals are 4% stronger, and
+buffs and summons last 3% longer. Levels 5 and 10 each cut the cooldown by 10%.
+An ability can go up one level for every 2 levels you gain after learning it.
+A Skill Reset Coupon gives all your skill points back. The numbers are the
+constants at the top of `core/src/skills.rs`.
 
 | Class | Lv | Abilities |
 |---|---|---|

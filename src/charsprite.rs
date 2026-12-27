@@ -83,7 +83,7 @@ pub enum Motion {
     StampedeDraw, HawkCall, ClawSwipe, Shoulder, KneelShot, Repeater, TrapToss, CannonShot,
     CannonBlast, Deploy, VantageLeap, StaffTwirl, RuneSweep, GustRing, OrbPush, ArcFlick, RuneBurst,
     Levitate, StarCall, SkyCall, Cyclone, Ward, MeteorCall, OrbFlick, Blessing, Converge, CardFlick,
-    CardFan, Dice, PistolWhip, HipShot, GunSpin, SplitShot, DownShot, TwinVolley, Cartwheel,
+    CardFan, Dice, PistolWhip, HipShot, GunSpin, SplitShot, DownShot, TwinVolley, CrossShot,
     BehindBack, GunTwirl, BulletDance, DeadEye, Breathe,
 }
 

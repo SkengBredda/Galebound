@@ -613,7 +613,7 @@ pub const ITEMS: &[ItemDef] = &[
     special("pet_puffling", "Puffling", "A lamb made of cloud. Use it to adopt your pet. It loots for you and grows on Pet Food: defence and healing.", crate::pets::PET_PRICE, Special::Pet(crate::pets::PetSpecies::Puffling), 3),
     special("pet_sparkwing", "Sparkwing", "A tiny bird that crackles with static. Use it to adopt your pet. It loots for you and grows on Pet Food: attack and Mana.", crate::pets::PET_PRICE, Special::Pet(crate::pets::PetSpecies::Sparkwing), 3),
     special("pet_food", "Pet Food", "Feeds your pet: +30 hunger and pet EXP. Use it from the bag, the hotbar or the Pets window.", crate::pets::FOOD_PRICE, Special::PetFood, 1),
-    bound(special("skill_reset_coupon", "Skill Reset Coupon", "Refunds every ability point you've spent so you can rebuild your stats.", 0, Special::SkillReset, 3)),
+    bound(special("skill_reset_coupon", "Skill Reset Coupon", "Refunds every ability point and skill point you've spent so you can rebuild.", 0, Special::SkillReset, 3)),
     // ---------------------------------------------------------------- monster loot (sell it)
     material("moss_clump", "Moss Clump", "Soft and damp. Herbalists buy these.", 6, 0),
     material("beak_shard", "Beak Shard", "A chipped piece of a Burrowbeak's beak.", 9, 0),

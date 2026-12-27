@@ -19,7 +19,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 /// Bumped whenever the messages change; client and server must match.
-pub const PROTOCOL: u32 = 6;
+pub const PROTOCOL: u32 = 7;
 pub const DEFAULT_PORT: u16 = 7777;
 /// Default player limit for a server.
 pub const MAX_PLAYERS: usize = 16;
@@ -236,16 +236,18 @@ pub struct ActNet {
     pub x: f32,
     pub y: f32,
     pub facing: i32,
+    /// The ability's level (1 for a basic attack).
+    pub level: u32,
 }
 
 /// `ActNet::kind` for an ability that isn't an attack (buffs, heals).
 pub const ACT_SKILL: u32 = 255;
 
 fn put_act(w: W, a: &ActNet) -> W {
-    w.n(a.id).n(a.kind).s(&a.skill).f(a.x).f(a.y).n(a.facing)
+    w.n(a.id).n(a.kind).s(&a.skill).f(a.x).f(a.y).n(a.facing).n(a.level)
 }
 fn get_act(r: &mut R) -> Option<ActNet> {
-    Some(ActNet { id: r.u()?, kind: r.u()?, skill: r.s()?, x: r.f()?, y: r.f()?, facing: r.i()? })
+    Some(ActNet { id: r.u()?, kind: r.u()?, skill: r.s()?, x: r.f()?, y: r.f()?, facing: r.i()?, level: r.u()? })
 }
 
 /// Chat channels (and the chat window's tabs, with "All" showing everything).
@@ -468,7 +470,7 @@ pub enum ClientMsg {
     DuelHit { target: u32, damage: f32, kbx: f32, kby: f32 },
     /// A support ability (or a Mender turret pulse) at (x, y): the server
     /// passes it to party members on the same map within `AID_RANGE`.
-    Aid { skill: String, x: f32, y: f32 },
+    Aid { skill: String, level: u32, x: f32, y: f32 },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -535,7 +537,7 @@ pub enum ServerMsg {
     /// Your duel opponent hit you.
     DuelHit { from: u32, damage: f32, kbx: f32, kby: f32 },
     /// A party member's support ability reached you.
-    Aid { from: String, skill: String },
+    Aid { from: String, skill: String, level: u32 },
 }
 
 fn put_info(w: W, p: &PlayerInfo) -> W {
@@ -610,7 +612,7 @@ impl ClientMsg {
             Act(a) => put_act(W::new("act"), a),
             Admin { cmd } => W::new("admin").s(cmd),
             DuelHit { target, damage, kbx, kby } => W::new("duelhit").n(target).f(*damage).f(*kbx).f(*kby),
-            Aid { skill, x, y } => W::new("aid").s(skill).f(*x).f(*y),
+            Aid { skill, level, x, y } => W::new("aid").s(skill).n(*level).f(*x).f(*y),
             Social(c) => {
                 let (verb, args) = c.parts();
                 let mut w = W::new("soc").s(verb);
@@ -650,7 +652,7 @@ impl ClientMsg {
             "act" => Act(get_act(&mut r)?),
             "admin" => Admin { cmd: r.s()? },
             "duelhit" => DuelHit { target: r.u()?, damage: r.f()?, kbx: r.f()?, kby: r.f()? },
-            "aid" => Aid { skill: r.s()?, x: r.f()?, y: r.f()? },
+            "aid" => Aid { skill: r.s()?, level: r.u()?, x: r.f()?, y: r.f()? },
             "soc" => {
                 let verb = r.s()?;
                 let mut args = Vec::new();
@@ -733,7 +735,7 @@ impl ServerMsg {
             AdminDo { action, map, x, y, n } => W::new("ado").s(action).s(map).f(*x).f(*y).f(*n),
             Duel { foe, name, phase, secs } => W::new("duel").n(foe).s(name).n(phase).f(*secs),
             DuelHit { from, damage, kbx, kby } => W::new("duelhit").n(from).f(*damage).f(*kbx).f(*kby),
-            Aid { from, skill } => W::new("aid").s(from).s(skill),
+            Aid { from, skill, level } => W::new("aid").s(from).s(skill).n(*level),
         }
         .0
     }
@@ -831,7 +833,7 @@ impl ServerMsg {
             "ado" => AdminDo { action: r.s()?, map: r.s()?, x: r.f()?, y: r.f()?, n: r.f()? },
             "duel" => Duel { foe: r.u()?, name: r.s()?, phase: r.u()?, secs: r.f()? },
             "duelhit" => DuelHit { from: r.u()?, damage: r.f()?, kbx: r.f()?, kby: r.f()? },
-            "aid" => Aid { from: r.s()?, skill: r.s()? },
+            "aid" => Aid { from: r.s()?, skill: r.s()?, level: r.u()? },
             _ => return None,
         })
     }
@@ -1061,7 +1063,7 @@ mod tests {
             ClientMsg::Revive { target: 7 },
             ClientMsg::Chat { text: "hi\tthere".into() },
             ClientMsg::Ping { t: 12.5 },
-            ClientMsg::Act(ActNet { id: 0, kind: 4, skill: "cyclone".into(), x: 10.5, y: -3.0, facing: -1 }),
+            ClientMsg::Act(ActNet { id: 0, kind: 4, skill: "cyclone".into(), x: 10.5, y: -3.0, facing: -1, level: 4 }),
             ClientMsg::Social(SocialCmd::Whisper { to: "Mia Rose".into(), text: "hi\nthere".into() }),
             ClientMsg::Social(SocialCmd::TradeOffer { items: vec![("elixir".into(), 3), ("copper_ring".into(), 1)], gold: 99 }),
             ClientMsg::Social(SocialCmd::GuildRank { name: "Kaito".into(), rank: 1 }),
@@ -1072,7 +1074,7 @@ mod tests {
             ClientMsg::Social(SocialCmd::DuelYield),
             ClientMsg::Admin { cmd: "give Mia Rose elixir 3".into() },
             ClientMsg::DuelHit { target: 4, damage: 31.5, kbx: -200.0, kby: -150.0 },
-            ClientMsg::Aid { skill: "sanctuary".into(), x: 10.5, y: -3.0 },
+            ClientMsg::Aid { skill: "sanctuary".into(), level: 3, x: 10.5, y: -3.0 },
         ];
         for m in cms {
             assert_eq!(ClientMsg::decode(&m.encode()), Some(m.clone()), "{:?}", m);
@@ -1098,7 +1100,7 @@ mod tests {
             ServerMsg::AdminDo { action: "tp".into(), map: "ironhold".into(), x: 300.0, y: 640.0, n: 0.0 },
             ServerMsg::Duel { foe: 7, name: String::new(), phase: DUEL_COUNTDOWN, secs: 3.0 },
             ServerMsg::DuelHit { from: 7, damage: 20.0, kbx: 1.0, kby: -1.0 },
-            ServerMsg::Aid { from: "Mia Rose".into(), skill: "mender_turret".into() },
+            ServerMsg::Aid { from: "Mia Rose".into(), skill: "mender_turret".into(), level: 10 },
             ServerMsg::Grant { gold: 400, cost: 0, items: vec![("elixir".into(), 2), ("revive_scroll".into(), 1)], reason: "Guild quest".into() },
             ServerMsg::Left,
             ServerMsg::PlayerInfo(info),
@@ -1116,7 +1118,7 @@ mod tests {
             ServerMsg::Chat { from: "A".into(), text: "b".into() },
             ServerMsg::System { text: "A joined".into() },
             ServerMsg::Pong { t: 1.25 },
-            ServerMsg::Act(ActNet { id: 9, kind: ACT_SKILL, skill: "brace".into(), x: 1.0, y: 2.0, facing: 1 }),
+            ServerMsg::Act(ActNet { id: 9, kind: ACT_SKILL, skill: "brace".into(), x: 1.0, y: 2.0, facing: 1, level: 2 }),
         ];
         for m in sms {
             assert_eq!(ServerMsg::decode(&m.encode()), Some(m.clone()), "{:?}", m);

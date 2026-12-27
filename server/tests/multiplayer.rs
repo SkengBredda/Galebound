@@ -585,11 +585,13 @@ fn support_abilities_reach_the_party() {
         cl.send(&pos("whistling_fields", x, 640.0, false));
     }
     wait(&mut a, "see b", |m| matches!(m, ServerMsg::PlayerPos(p) if p.id == idb));
+    a.send(&ClientMsg::Info(PlayerInfo { level: 40, class: "paladin".into(), ..Default::default() }));
     // not a support skill: ignored
-    a.send(&ClientMsg::Aid { skill: "power_strike".into(), x: 300.0, y: 600.0 });
-    a.send(&ClientMsg::Aid { skill: "sanctuary".into(), x: 300.0, y: 600.0 });
+    a.send(&ClientMsg::Aid { skill: "power_strike".into(), level: 1, x: 300.0, y: 600.0 });
+    a.send(&ClientMsg::Aid { skill: "sanctuary".into(), level: 10, x: 300.0, y: 600.0 });
     let m = wait(&mut b, "aid", |m| matches!(m, ServerMsg::Aid { .. }));
-    assert_eq!(m, ServerMsg::Aid { from: "Paladia".into(), skill: "sanctuary".into() });
+    // she claimed level 10; at Lv.40 a Lv.30 ability can be level 6 at most
+    assert_eq!(m, ServerMsg::Aid { from: "Paladia".into(), skill: "sanctuary".into(), level: 6 });
     std::thread::sleep(Duration::from_millis(150));
     assert!(!c.poll().iter().any(|m| matches!(m, ServerMsg::Aid { .. })), "strangers don't get party heals");
     assert!(!b.poll().iter().any(|m| matches!(m, ServerMsg::Aid { skill, .. } if skill == "power_strike")));

@@ -258,7 +258,7 @@ impl Windows {
             self.character_window(sim, &ui);
         }
         if self.abilities && sim.shop_open.is_none() {
-            self.abilities_window(sim);
+            self.abilities_window(sim, &ui);
         }
         if self.pets {
             self.pets_window(sim, &ui);
@@ -316,12 +316,12 @@ impl Windows {
             match sim.save.hotbar.get(i) {
                 Some(HotbarSlot::Skill(id)) => {
                     if let Some(s) = skills::skill(id) {
-                        let known = skills::knows(sim.save.class, sim.save.level, s);
+                        let known = skills::knows_job(sim.save.class, sim.save.job, sim.save.level, s);
                         let usable = known && sim.player.mp >= s.mp;
                         gfx::tex(&skill_tex(s), x + 5.0, y + 5.0, 1.0, false, if usable { WHITE } else { Color::new(0.5, 0.5, 0.55, 1.0) });
                         let cd = sim.player.cooldown(s.id);
                         if cd > 0.0 {
-                            let f = (cd / s.cooldown).clamp(0.0, 1.0);
+                            let f = (cd / s.cooldown_at(sim.save.skill_level(s.id))).clamp(0.0, 1.0);
                             gfx::rect(x + 5.0, y + 5.0 + 36.0 * (1.0 - f), 36.0, 36.0 * f, rgba(0, 0, 0, 150));
                             gfx::text_centered_outlined(&format!("{}", cd.ceil() as i32), x + SLOT * 0.5, y + 14.0, 16.0, WHITE);
                         } else if !known {
@@ -507,7 +507,7 @@ impl Windows {
 
     // ------------------------------------------------------------------ abilities
 
-    fn abilities_window(&mut self, sim: &mut Sim) {
+    fn abilities_window(&mut self, sim: &mut Sim, ui: &Ui) {
         use galebound_core::jobs;
         let (class, job, level) = (sim.save.class, sim.save.job, sim.save.level);
         let list = skills::job_skills(class, job);
@@ -526,7 +526,10 @@ impl Windows {
             None => "Abilities".to_string(),
         };
         widgets::title(&title, x + w * 0.5, y + 14.0, 22.0);
-        gfx::text_centered("Drag onto the hotbar, or click to add", x + w * 0.5, y + 44.0, 13.0, widgets::ink_soft());
+        let points = sim.skill_points();
+        gfx::text(&format!("Skill points: {}", points), x + 24.0, y + 42.0, 16.0, if points > 0 { rgb(200, 110, 30) } else { widgets::ink_soft() });
+        let hint = "Drag onto the hotbar, or click to add";
+        gfx::text(hint, x + w - 24.0 - gfx::text_w(hint, 13.0), y + 44.0, 13.0, widgets::ink_soft());
         let hover = self.hover();
         for (i, s) in list.iter().enumerate() {
             let (cx, ri) = (x + 12.0 + (i / rows) as f32 * col_w, i % rows);
@@ -540,17 +543,43 @@ impl Windows {
             slot_bg(cx + 10.0, ry, SLOT, hv, None);
             gfx::tex(&skill_tex(s), cx + 15.0, ry + 5.0, 1.0, false, if known { WHITE } else { Color::new(0.45, 0.45, 0.5, 1.0) });
             let nc = if known { widgets::ink() } else { rgb(150, 140, 130) };
+            let lv = sim.save.skill_level(s.id);
             gfx::text(s.name, cx + 68.0, ry, 16.0, nc);
+            if known {
+                let maxed = lv >= skills::MAX_SKILL_LEVEL;
+                let t = if maxed { format!("Lv.{} MAX", lv) } else { format!("Lv.{}/{}", lv, skills::MAX_SKILL_LEVEL) };
+                let t = match s.effect {
+                    SkillEffect::Strike { .. } if lv > 1 => format!("{}  {}% damage", t, (skills::damage_mult(lv) * 100.0).round() as i32),
+                    _ => t,
+                };
+                gfx::text(&t, cx + 76.0 + gfx::text_w(s.name, 16.0), ry + 2.0, 13.0, if maxed { rgb(200, 110, 30) } else { widgets::ink_soft() });
+                // a skill point to spend: "+", or what it's waiting for
+                let bx = cx + cw - 50.0;
+                match sim.can_level_skill(s) {
+                    Ok(()) => {
+                        if widgets::button(ui, bx, ry + 2.0, 40.0, 28.0, "+", ButtonStyle::Primary, true) {
+                            match sim.level_skill(s.id) {
+                                Ok(n) => self.say(format!("{} is now level {}", s.name, n), false),
+                                Err(e) => self.say(e, true),
+                            }
+                        }
+                    }
+                    Err(_) if !maxed && points > 0 => {
+                        gfx::text(&format!("Lv.{}", skills::level_needed(s, lv + 1)), bx, ry + 6.0, 13.0, rgb(150, 140, 130));
+                    }
+                    Err(_) => {}
+                }
+            }
             let meta = if known {
-                format!("{}  -  {} MP  -  {}s cooldown", s.kind_label(), s.mp as i32, s.cooldown)
+                format!("{}  -  {} MP  -  {}s cooldown", s.kind_label(), s.mp as i32, skills::tidy(s.cooldown_at(lv)))
             } else {
                 format!("Learn at Lv.{}", s.level)
             };
             gfx::text(&meta, cx + 68.0, ry + 20.0, 12.0, if known { widgets::accent() } else { rgb(200, 110, 30) });
-            for (k, l) in gfx::wrap(s.desc, cw - 80.0, 12.0).iter().take(2).enumerate() {
+            for (k, l) in gfx::wrap(&s.text(lv), cw - 80.0, 12.0).iter().take(2).enumerate() {
                 gfx::text(l, cx + 68.0, ry + 34.0 + k as f32 * 15.0, 12.0, widgets::ink_soft());
             }
-            self.hit((cx + 4.0, ry - 4.0, cw - 8.0, row_h - 4.0), Target::Skill(s.id));
+            self.hit((cx + 4.0, ry - 4.0, cw - 62.0, row_h - 4.0), Target::Skill(s.id));
         }
         let mut py = y + 72.0 + rows as f32 * row_h;
         if !passives.is_empty() {
@@ -1262,16 +1291,28 @@ impl Windows {
             }
         };
         let skill_lines = |s: &SkillDef, lines: &mut Vec<(String, Color, f32)>| {
+            let known = skills::knows_job(sim.save.class, sim.save.job, sim.save.level, s);
+            let lv = sim.save.skill_level(s.id);
             lines.push((s.name.to_string(), px_color(icons::fx_color(s.fx)), 17.0));
-            lines.push((format!("{} - {} MP - {}s cooldown", s.kind_label(), s.mp as i32, s.cooldown), rgb(190, 200, 220), 13.0));
+            lines.push((format!("Level {} of {}", lv, skills::MAX_SKILL_LEVEL), rgb(240, 200, 90), 13.0));
+            lines.push((format!("{} - {} MP - {}s cooldown", s.kind_label(), s.mp as i32, skills::tidy(s.cooldown_at(lv))), rgb(190, 200, 220), 13.0));
             if let SkillEffect::Strike { hits, .. } = s.effect {
                 if hits > 1 {
                     lines.push((format!("{} hits", hits), rgb(160, 240, 170), 13.0));
                 }
             }
-            lines.push((s.desc.to_string(), rgb(230, 230, 240), 13.0));
-            if !skills::knows(sim.save.class, sim.save.level, s) {
+            if let (SkillEffect::Strike { .. }, 2..) = (s.effect, lv) {
+                lines.push((format!("{}% damage", (skills::damage_mult(lv) * 100.0).round() as i32), rgb(160, 240, 170), 13.0));
+            }
+            lines.push((s.text(lv), rgb(230, 230, 240), 13.0));
+            if !known {
                 lines.push((format!("Learned at Lv.{}", s.level), rgb(255, 160, 110), 13.0));
+            } else if lv < skills::MAX_SKILL_LEVEL {
+                lines.push((format!("Next level: {}", s.next_text(lv)), rgb(160, 240, 170), 13.0));
+                let need = skills::level_needed(s, lv + 1);
+                if sim.save.level < need {
+                    lines.push((format!("Can be raised at Lv.{}", need), rgb(255, 160, 110), 13.0));
+                }
             }
         };
         match self.under_mouse() {

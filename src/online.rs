@@ -169,7 +169,7 @@ pub const MOTIONS: [Motion; 121] = [
     Motion::SplitShot,
     Motion::DownShot,
     Motion::TwinVolley,
-    Motion::Cartwheel,
+    Motion::CrossShot,
     Motion::BehindBack,
     Motion::GunTwirl,
     Motion::BulletDance,

@@ -106,6 +106,15 @@ pub fn draw(sim: &Sim, show_controls: bool, time: f32) {
         gfx::text_outlined(&t, bx + 10.0, 151.0, 14.0, rgb(255, 255, 255));
         bx += w + 8.0;
     }
+    let sp = sim.skill_points();
+    if sp > 0 && sim.known_skills().iter().any(|s| sim.can_level_skill(s).is_ok()) {
+        let pulse = ((time * 4.0).sin() * 0.5 + 0.5) * 0.4 + 0.6;
+        let t = format!("+{} SP  [{}]", sp, layout.key_label(Action::Abilities));
+        let w = gfx::text_w(&t, 14.0) + 20.0;
+        gfx::rrect(bx, 146.0, w, 26.0, 6.0, alpha(rgb(64, 156, 120), pulse));
+        gfx::text_outlined(&t, bx + 10.0, 151.0, 14.0, rgb(255, 255, 255));
+        bx += w + 8.0;
+    }
     for b in &p.buffs {
         let c = crate::icons::fx_color(b.fx);
         let col = rgb(c[0], c[1], c[2]);

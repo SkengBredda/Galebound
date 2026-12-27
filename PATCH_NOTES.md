@@ -7,6 +7,76 @@ so the whole history is in one place.
 
 ---
 
+## 0.21.0 – Ability levels and a combat rebalance
+*27 December 2026*
+
+Main game. Everyone, and the server, must update together: 0.21.0 can't
+connect to an older server, or the other way round (network protocol 7).
+
+**Added: ability levels**
+- Every ability now has a level, from 1 to 10. Abilities are still learned by
+  themselves as you level up, and start at level 1.
+- You earn **1 skill point every level**. Characters you already have get
+  theirs straight away: a level 30 character starts with 29 to spend.
+- Open the Abilities window (`B`) and press **+** next to an ability to raise
+  it. A green **SP** badge under your HP bar tells you when you can.
+- What each level gives:
+  - attacks, turrets and the spirit hawk: 5% more damage;
+  - buffs and heals: 4% stronger (drawbacks don't get worse);
+  - buffs, turrets and the hawk: last 3% longer;
+  - levels 5 and 10: 10% off the cooldown each.
+- An ability can go up one level for every 2 levels you gain after learning
+  it. One learned at level 10 can be level 2 at level 12, and so on.
+- By level 60 you have 59 points, and maxing all 9 of an advanced class's
+  abilities takes 81. You choose what to be best at.
+- The Skill Reset Coupon now refunds skill points as well as ability points.
+- Ability descriptions show the real numbers for your level, and the tooltip
+  shows what the next level gives.
+
+**Changed: knockback is much smaller**
+- Abilities push monsters about a third as hard sideways and half as hard
+  upward. In our test a monster hit by Headshot slid 13 pixels instead of 75.
+- Normal attacks push a bit less than half as hard sideways, and 70% as hard
+  upward. Duels use the same numbers.
+- Chain Reap still drags monsters toward you at full strength.
+
+**Changed: only attacks that say so pierce**
+- These no longer pass through monsters: Dead Eye, all of the Sniper's normal
+  shots, the Gunslinger's `A`/`D` + `K` shot and the Aethermancer's Orb of
+  Gales. Each of the Duskblade's Caltrops is used up by the first monster
+  that steps on it.
+- These still pierce, and say so: Piercing Arrow (the ability and the
+  Windrunner's `A`/`D` + `K`), Storm Arrow, Stampede Arrow, Headshot,
+  Wild Card and Cosmic Convergence. Hex Trap still catches every monster that
+  walks over it.
+
+**Changed: Gunslinger, Sniper and Engineer**
+- **Dead Eye** and **Headshot** hold you still from start to finish, even if
+  you were running.
+- `A`/`D` + `K` no longer leaps. You stand your ground and fire. It also no
+  longer makes you impossible to hurt, because that came with the leap. The
+  attack is now called Cross Shot.
+
+**Changed: Meteor and Arcane Bolt land where you stand**
+- Both fall past any platform overhead and go off level with your character.
+  If you cast in mid-air, that means the floor below you.
+- They aim at monsters on your level and leave ones on other platforms alone.
+  Meteor's explosion can still catch something just above it.
+
+**Fixed**
+- Advanced class abilities on the hotbar were greyed out as if you hadn't
+  learned them.
+
+**Tests**
+- 145 in the rules engine (up from 139), 9 end-to-end on the server, 27 on the
+  drawing side.
+- New: every ability gets better with each level; points are earned, spent,
+  saved and refunded; only abilities that say so pierce; planted shots don't
+  move you; Meteor and Arcane Bolt ignore platforms overhead; and knockback
+  stays small.
+
+---
+
 ## 0.20.0 – A new art style, and an outfit for every class
 *27 December 2026*
 

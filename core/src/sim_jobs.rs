@@ -29,6 +29,8 @@ pub struct Summon {
     pub timer: f32,
     pub damage: f32,
     pub period: f32,
+    /// The ability level it was called up at.
+    pub level: u32,
     pub facing: f32,
     /// Hawk: the monster it's diving at, and how far through the dive.
     pub target: Option<u32>,
@@ -262,7 +264,7 @@ impl Sim {
                     let id = self.enemies[i].id;
                     self.pstate.orbit_cd.push((id, 0.6));
                     let dir = (self.enemies[i].body.center().x - o.x).signum();
-                    self.damage_enemy_crit(i, 40.0 * dmg * mult, V2::new(120.0 * dir, -120.0), 0.15, false, 0.0);
+                    self.damage_enemy_crit(i, 40.0 * dmg * mult, V2::new(120.0 * dir * physics::SKILL_KNOCK_SIDE, -120.0 * physics::SKILL_KNOCK_UP), 0.15, false, 0.0);
                 }
             }
         }
@@ -318,19 +320,18 @@ impl Sim {
     // ------------------------------------------------------------------ abilities
 
     /// A support ability: heal and buff yourself, and (online) your party nearby.
-    pub(super) fn party_skill(&mut self, s: &'static SkillDef, mods: StatMods, secs: f32, hp: f32) {
-        self.apply_aid(s, None);
+    pub(super) fn party_skill(&mut self, s: &'static SkillDef, level: u32) {
+        self.apply_aid(s, level, None);
         if self.online && self.party.is_some() {
             let c = self.player.body.center();
-            self.outbox.push(ClientMsg::Aid { skill: s.id.to_string(), x: c.x, y: c.y });
+            self.outbox.push(ClientMsg::Aid { skill: s.id.to_string(), level, x: c.x, y: c.y });
         }
-        let _ = (mods, secs, hp);
     }
 
     /// Apply a support ability's effect to yourself (`from` = who cast it, if not you).
-    fn apply_aid(&mut self, s: &'static SkillDef, from: Option<&str>) {
+    fn apply_aid(&mut self, s: &'static SkillDef, level: u32, from: Option<&str>) {
         let c = self.player.body.center();
-        match s.effect {
+        match s.effect_at(level) {
             SkillEffect::Party { mods, secs, hp } => {
                 if mods != StatMods::default() {
                     let p = &mut self.player;
@@ -367,19 +368,20 @@ impl Sim {
     }
 
     /// A party member's support ability reached you (online).
-    pub(super) fn receive_aid(&mut self, from: &str, skill: &str) {
+    pub(super) fn receive_aid(&mut self, from: &str, skill: &str, level: u32) {
         if let Some(s) = skills::skill(skill) {
-            self.apply_aid(s, Some(from));
+            self.apply_aid(s, level, Some(from));
         }
     }
 
     /// Jackpot: one random buff.
-    pub(super) fn gamble(&mut self, s: &'static SkillDef) {
+    pub(super) fn gamble(&mut self, s: &'static SkillDef, level: u32) {
         let roll = (self.rng.f() * 4.0) as usize % 4;
         let (name, mods) = jackpot(roll);
+        let (mods, secs) = (skills::grow_mods(mods, level), skills::grow_secs(skills::JACKPOT_SECS, level));
         let p = &mut self.player;
         p.buffs.retain(|b| b.id != s.id);
-        p.buffs.push(Buff { id: s.id, name, mods, left: 30.0, total: 30.0, fx: s.fx });
+        p.buffs.push(Buff { id: s.id, name, mods, left: secs, total: secs, fx: s.fx });
         self.recompute_stats();
         let c = self.player.body.center();
         self.burst(c, FxKind::Crit, 30, 260.0);
@@ -387,7 +389,7 @@ impl Sim {
     }
 
     /// Call up a turret or a companion (one of each kind at a time).
-    pub(super) fn summon(&mut self, kind: SummonKind, secs: f32, damage: f32, period: f32) {
+    pub(super) fn summon(&mut self, kind: SummonKind, secs: f32, damage: f32, period: f32, level: u32) {
         let boost = match self.pfx(|f| matches!(f, PassiveFx::TurretBoost(_))) {
             Some(PassiveFx::TurretBoost(b)) if kind != SummonKind::Hawk => b,
             _ => 1.0,
@@ -399,7 +401,7 @@ impl Sim {
             SummonKind::Hawk => V2::new(c.x - p.facing * 30.0, c.y - 70.0),
             _ => V2::new(c.x + p.facing * 50.0, p.body.pos.y + p.body.h),
         };
-        self.summons.push(Summon { owner: None, kind, pos, left: secs * boost, total: secs * boost, timer: 0.4, damage, period: period / boost, facing: p.facing, target: None, dive: 0.0 });
+        self.summons.push(Summon { owner: None, kind, pos, left: secs * boost, total: secs * boost, timer: 0.4, damage, period: period / boost, level, facing: p.facing, target: None, dive: 0.0 });
         self.burst(pos, FxKind::LevelUp, 16, 160.0);
     }
 
@@ -412,7 +414,7 @@ impl Sim {
             SummonKind::Hawk => V2::new(c.x - facing * 30.0, c.y - 70.0),
             _ => V2::new(c.x + facing * 50.0, c.y + PLAYER_H * 0.5),
         };
-        self.summons.push(Summon { owner: Some(owner), kind, pos, left: secs * boost, total: secs * boost, timer: 0.4, damage, period: period / boost, facing, target: None, dive: 0.0 });
+        self.summons.push(Summon { owner: Some(owner), kind, pos, left: secs * boost, total: secs * boost, timer: 0.4, damage, period: period / boost, level: 1, facing, target: None, dive: 0.0 });
     }
 
     pub(super) fn update_summons(&mut self, dt: f32) {
@@ -466,7 +468,7 @@ impl Sim {
                                 max_life: 0.7,
                                 pierce: false,
                                 damage: if mine { s.damage * mult } else { 0.0 },
-                                kb: V2::new(160.0, -120.0),
+                                kb: V2::new(160.0 * physics::SKILL_KNOCK_SIDE, -120.0 * physics::SKILL_KNOCK_UP),
                                 hitstun: 0.18,
                                 style: ProjStyle::Bullet,
                                 hit_ids: Vec::new(),
@@ -476,6 +478,7 @@ impl Sim {
                                 magic: false,
                                 travelled: 0.0,
                                 blast: 0.0,
+                                land_y: None,
                                 bounces: 0,
                                 range: SUMMON_RANGE + 80.0,
                             });
@@ -490,7 +493,7 @@ impl Sim {
                             self.heal_frac(s.damage);
                         }
                         if mine && self.online && self.party.is_some() {
-                            self.outbox.push(ClientMsg::Aid { skill: "mender_turret".into(), x: s.pos.x, y: s.pos.y });
+                            self.outbox.push(ClientMsg::Aid { skill: "mender_turret".into(), level: s.level, x: s.pos.x, y: s.pos.y });
                         }
                     }
                 }
@@ -507,7 +510,7 @@ impl Sim {
                             if to.len() <= step + 20.0 {
                                 let dir = s.facing;
                                 if mine {
-                                    self.damage_enemy_crit(ti, s.damage * mult, V2::new(260.0 * dir, -260.0), 0.25, true, 0.0);
+                                    self.damage_enemy_crit(ti, s.damage * mult, V2::new(260.0 * dir * physics::SKILL_KNOCK_SIDE, -260.0 * physics::SKILL_KNOCK_UP), 0.25, true, 0.0);
                                 } else {
                                     self.burst(tc, FxKind::Spark, 8, 180.0);
                                 }
@@ -681,7 +684,7 @@ mod tests {
         let hp = s.enemies[0].hp;
         s.net_apply(ServerMsg::PlayerInfo(PlayerInfo { id: 77, name: "Gizmo".into(), class: "engineer".into(), level: 40, ..Default::default() }));
         s.others[0].pos = V2::new(c.x - 100.0, floor);
-        s.net_apply(ServerMsg::Act(ActNet { id: 77, kind: ACT_SKILL, skill: "sentry_turret".into(), x: c.x - 100.0, y: c.y, facing: 1 }));
+        s.net_apply(ServerMsg::Act(ActNet { id: 77, kind: ACT_SKILL, skill: "sentry_turret".into(), x: c.x - 100.0, y: c.y, facing: 1, level: 1 }));
         assert_eq!(s.summons.len(), 1);
         assert_eq!(s.summons[0].owner, Some(77));
         for _ in 0..240 {

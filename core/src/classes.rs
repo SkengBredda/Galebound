@@ -293,7 +293,7 @@ impl ClassId {
             ClassId::Gunslinger => ClassInfo {
                 name: "Gunslinger",
                 role: "Acrobatic Sharpshooter",
-                blurb: "Twin pistols, cartwheels and backflips. Never stops moving, never stops shooting.",
+                blurb: "Twin pistols, quick feet and backflips. Never stops moving, never stops shooting.",
                 weapon: Weapon::DualPistols,
                 weapon_name: "Dual Pistols",
                 advancements: ["Engineer", "Sniper"],
@@ -489,6 +489,8 @@ pub struct AttackDef {
     pub mp_cost: f32,
     /// Ends the attack as soon as the attacker lands (dives / ground pounds).
     pub ends_on_land: bool,
+    /// The attacker can't walk, drift or slide until it's over.
+    pub rooted: bool,
 }
 
 impl AttackDef {
@@ -527,6 +529,7 @@ fn melee(
         projectile: None,
         mp_cost: 0.0,
         ends_on_land: false,
+        rooted: false,
     }
 }
 
@@ -590,14 +593,13 @@ pub const ATTACK_TIME: f32 = 1.15;
 /// The moveset for a class, with pacing applied (slower windows, lunges and
 /// projectiles scaled to the floatier physics).
 pub fn attack_def(class: ClassId, kind: AttackKind) -> AttackDef {
-    use crate::physics::{PACE_H, PACE_V};
+    use crate::physics::{soften, ATTACK_KNOCK_SIDE, ATTACK_KNOCK_UP, PACE_H, PACE_V};
     let mut d = attack_def_raw(class, kind);
     d.startup *= ATTACK_TIME;
     d.active *= ATTACK_TIME;
     d.recovery *= ATTACK_TIME;
     d.hitstun *= 1.1;
-    d.kbx *= PACE_H * 1.05;
-    d.kby *= PACE_V;
+    (d.kbx, d.kby) = soften((d.kbx * PACE_H * 1.05, d.kby * PACE_V), ATTACK_KNOCK_SIDE, ATTACK_KNOCK_UP);
     if let Some((x, y)) = d.lunge {
         d.lunge = Some((x * PACE_H, y * PACE_V));
     }
@@ -620,9 +622,10 @@ pub fn attack_for(class: ClassId, job: Option<crate::jobs::Job>, kind: AttackKin
 
 /// Projectile hit values with pacing applied.
 pub fn projectile_damage(class: ClassId, kind: AttackKind) -> (f32, f32, f32, f32) {
-    use crate::physics::{PACE_H, PACE_V};
+    use crate::physics::{soften, ATTACK_KNOCK_SIDE, ATTACK_KNOCK_UP, PACE_H, PACE_V};
     let (d, kx, ky, hs) = projectile_damage_raw(class, kind);
-    (d, kx * PACE_H * 1.05, ky * PACE_V, hs * 1.1)
+    let (kx, ky) = soften((kx * PACE_H * 1.05, ky * PACE_V), ATTACK_KNOCK_SIDE, ATTACK_KNOCK_UP);
+    (d, kx, ky, hs * 1.1)
 }
 
 fn attack_def_raw(class: ClassId, kind: AttackKind) -> AttackDef {
@@ -652,7 +655,7 @@ fn attack_def_raw(class: ClassId, kind: AttackKind) -> AttackDef {
                 .mp(6.0),
             HeavySide => melee("Shadow Step", 0.06, 0.18, 0.24, (0.0, -4.0, 70.0, 44.0), 18.0, (360.0, -380.0), 0.4).lunge(900.0, 0.0).invuln().mp(8.0),
             HeavyDown => melee("Caltrops", 0.14, 0.05, 0.25, (0.0, 0.0, 0.0, 0.0), 0.0, (0.0, 0.0), 0.0)
-                .shoot(ProjectileDef { count: 3, spread: 0.0, life: 3.0, pierce: true, ..proj(160.0, -260.0, 12.0, 10.0, ProjStyle::Caltrop) })
+                .shoot(ProjectileDef { count: 3, spread: 0.0, life: 3.0, ..proj(160.0, -260.0, 12.0, 10.0, ProjStyle::Caltrop) })
                 .mp(8.0),
             AirHeavyNeutral => melee("Twin Ascent", 0.06, 0.20, 0.22, (0.0, -24.0, 60.0, 60.0), 14.0, (120.0, -640.0), 0.35).lunge(80.0, -820.0).both(),
             AirHeavyDown => melee("Nightfall Dive", 0.10, 0.50, 0.20, (16.0, 24.0, 44.0, 40.0), 18.0, (300.0, -260.0), 0.4).lunge(520.0, 1000.0).land_cancel(),
@@ -699,7 +702,7 @@ fn attack_def_raw(class: ClassId, kind: AttackKind) -> AttackDef {
                 .shoot(ProjectileDef { life: 0.4, ..proj(820.0, 120.0, 16.0, 16.0, ProjStyle::Bolt) }),
             AirDown => melee("Staff Plunge", 0.12, 0.12, 0.18, (4.0, 36.0, 30.0, 36.0), 11.0, (60.0, 520.0), 0.3),
             HeavyNeutral => melee("Orb of Gales", 0.26, 0.05, 0.30, (0.0, 0.0, 0.0, 0.0), 0.0, (0.0, 0.0), 0.0)
-                .shoot(ProjectileDef { pierce: true, life: 1.6, ..proj(300.0, 0.0, 44.0, 44.0, ProjStyle::Orb) })
+                .shoot(ProjectileDef { life: 1.6, ..proj(300.0, 0.0, 44.0, 44.0, ProjStyle::Orb) })
                 .mp(12.0),
             HeavySide => melee("Arc Bolt", 0.18, 0.05, 0.26, (0.0, 0.0, 0.0, 0.0), 0.0, (0.0, 0.0), 0.0)
                 .shoot(ProjectileDef { life: 0.6, ..proj(1300.0, 0.0, 30.0, 14.0, ProjStyle::Bolt) })
@@ -724,10 +727,8 @@ fn attack_def_raw(class: ClassId, kind: AttackKind) -> AttackDef {
             HeavyNeutral => melee("Twin Volley", 0.14, 0.05, 0.24, (0.0, 0.0, 0.0, 0.0), 0.0, (0.0, 0.0), 0.0)
                 .shoot(ProjectileDef { count: 4, spread: 140.0, life: 0.6, ..proj(1250.0, 0.0, 14.0, 5.0, ProjStyle::Bullet) })
                 .mp(6.0),
-            HeavySide => melee("Cartwheel Shot", 0.06, 0.05, 0.24, (0.0, 0.0, 0.0, 0.0), 0.0, (0.0, 0.0), 0.0)
-                .lunge(620.0, -180.0)
-                .invuln()
-                .shoot(ProjectileDef { count: 2, spread: 60.0, pierce: true, life: 0.6, ..proj(1400.0, 0.0, 16.0, 6.0, ProjStyle::Bullet) })
+            HeavySide => melee("Cross Shot", 0.06, 0.05, 0.24, (0.0, 0.0, 0.0, 0.0), 0.0, (0.0, 0.0), 0.0)
+                .shoot(ProjectileDef { count: 2, spread: 60.0, life: 0.6, ..proj(1400.0, 0.0, 16.0, 6.0, ProjStyle::Bullet) })
                 .mp(8.0),
             HeavyDown => melee("Backflip Shot", 0.08, 0.05, 0.24, (0.0, 0.0, 0.0, 0.0), 0.0, (0.0, 0.0), 0.0)
                 .lunge(-460.0, -600.0)

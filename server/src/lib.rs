@@ -586,7 +586,7 @@ impl Server {
                 let map = c.map.clone();
                 self.broadcast_map(&map, &ServerMsg::Act(a), Some(c.id));
             }
-            ClientMsg::Aid { skill, x, y } => self.aid(i, &skill, V2::new(x, y)),
+            ClientMsg::Aid { skill, level, x, y } => self.aid(i, &skill, level, V2::new(x, y)),
             ClientMsg::Revive { target } => {
                 let me = &self.clients[i];
                 if !me.in_world() || me.pos.dead {
@@ -917,13 +917,16 @@ impl Server {
 
     /// A support ability or Mender turret pulse: pass it on to party
     /// members on the same map nearby.
-    fn aid(&mut self, i: usize, skill: &str, at: V2) {
+    fn aid(&mut self, i: usize, skill: &str, level: u32, at: V2) {
         use galebound_core::skills::{self, SkillEffect, SummonKind};
         let c = &self.clients[i];
         if !c.in_world() || c.pos.dead || !at.x.is_finite() || !at.y.is_finite() {
             return;
         }
-        let ok = matches!(skills::skill(skill).map(|s| s.effect), Some(SkillEffect::Party { .. }) | Some(SkillEffect::Summon { kind: SummonKind::Mender, .. }));
+        let Some(s) = skills::skill(skill) else { return };
+        let ok = matches!(s.effect, SkillEffect::Party { .. } | SkillEffect::Summon { kind: SummonKind::Mender, .. });
+        // no stronger than a character of their level could have it
+        let level = level.clamp(1, skills::highest_level(s, c.info.level));
         if !ok || (c.center() - at).len() > HIT_RANGE {
             return;
         }
@@ -935,7 +938,7 @@ impl Server {
             }
             if let Some(o) = self.clients.iter().find(|o| social::eq(&o.name(), &m) && o.in_world() && o.map == map && !o.pos.dead) {
                 if (o.center() - at).len() <= galebound_core::sim::AID_RANGE {
-                    o.send(&ServerMsg::Aid { from: name.clone(), skill: skill.to_string() });
+                    o.send(&ServerMsg::Aid { from: name.clone(), skill: skill.to_string(), level });
                 }
             }
         }

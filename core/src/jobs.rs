@@ -54,12 +54,10 @@ pub struct MoveMod {
     pub proj_speed: f32,
     /// Projectiles take on this look (None keeps the class's own).
     pub proj_style: Option<ProjStyle>,
-    /// Projectiles pierce.
-    pub pierce: bool,
 }
 
-const fn mm(damage: f32, time: f32, reach: f32, proj_speed: f32, proj_style: Option<ProjStyle>, pierce: bool) -> MoveMod {
-    MoveMod { damage, time, reach, proj_speed, proj_style, pierce }
+const fn mm(damage: f32, time: f32, reach: f32, proj_speed: f32, proj_style: Option<ProjStyle>) -> MoveMod {
+    MoveMod { damage, time, reach, proj_speed, proj_style }
 }
 
 pub struct JobInfo {
@@ -102,7 +100,7 @@ impl Job {
                 blurb: "Throws the shield away for a greatsword. Huge, slow swings that grow deadlier the more you bleed.",
                 choice: "Become a Berserker",
                 starter: "berserker_greatsword",
-                moves: mm(1.32, 1.12, 1.3, 1.0, None, false),
+                moves: mm(1.32, 1.12, 1.3, 1.0, None),
             },
             Paladin => JobInfo {
                 key: "paladin",
@@ -113,7 +111,7 @@ impl Job {
                 blurb: "A wall of holy steel. Draws monsters onto itself and shields and heals the whole party.",
                 choice: "Become a Paladin",
                 starter: "paladin_greatshield",
-                moves: mm(1.0, 1.0, 1.15, 1.0, None, false),
+                moves: mm(1.0, 1.0, 1.15, 1.0, None),
             },
             SurgeMonk => JobInfo {
                 key: "surge_monk",
@@ -124,7 +122,7 @@ impl Job {
                 blurb: "Nunchucks that crackle with lightning. Blinding combos that build power with every hit.",
                 choice: "Become a Surge Monk",
                 starter: "surge_nunchucks",
-                moves: mm(0.95, 0.86, 1.1, 1.0, None, false),
+                moves: mm(0.95, 0.86, 1.1, 1.0, None),
             },
             Warlord => JobInfo {
                 key: "warlord",
@@ -135,7 +133,7 @@ impl Job {
                 blurb: "Sweeps whole crowds with a heavy war staff and rallies the party behind a battle standard.",
                 choice: "Become a Warlord",
                 starter: "warlord_staff",
-                moves: mm(1.18, 1.06, 1.45, 1.0, None, false),
+                moves: mm(1.18, 1.06, 1.45, 1.0, None),
             },
             UmbralNinja => JobInfo {
                 key: "umbral_ninja",
@@ -146,7 +144,7 @@ impl Job {
                 blurb: "One perfect cut from the shadows. Every first strike is a critical hit.",
                 choice: "Become an Umbral Ninja",
                 starter: "umbral_katana",
-                moves: mm(1.18, 0.96, 1.25, 1.1, None, false),
+                moves: mm(1.18, 0.96, 1.25, 1.1, None),
             },
             SoulReaper => JobInfo {
                 key: "soul_reaper",
@@ -157,7 +155,7 @@ impl Job {
                 blurb: "A sickle on a chain. Hooks monsters in, dodges out, and hits hardest in the moments after it moves.",
                 choice: "Become a Soul Reaper",
                 starter: "reaper_kusarigama",
-                moves: mm(1.1, 1.0, 1.55, 1.0, None, false),
+                moves: mm(1.1, 1.0, 1.55, 1.0, None),
             },
             WitchHunter => JobInfo {
                 key: "witch_hunter",
@@ -168,7 +166,7 @@ impl Job {
                 blurb: "Rapid silver bolts into one target, and hex traps for the rest. Built to bring down bosses and finish off the wounded.",
                 choice: "Become a Witch Hunter",
                 starter: "hunter_crossbow",
-                moves: mm(1.3, 1.0, 1.0, 1.3, None, false),
+                moves: mm(1.3, 1.0, 1.0, 1.3, None),
             },
             BeastMaster => JobInfo {
                 key: "beast_master",
@@ -179,7 +177,7 @@ impl Job {
                 blurb: "A towering greatbow and a spirit hawk at your side. Your pet grows stronger too.",
                 choice: "Become a Beast Master",
                 starter: "beast_greatbow",
-                moves: mm(1.24, 1.1, 1.0, 1.15, None, false),
+                moves: mm(1.24, 1.1, 1.0, 1.15, None),
             },
             Oracle => JobInfo {
                 key: "oracle",
@@ -190,7 +188,7 @@ impl Job {
                 blurb: "Stars orbit the Oracle and burn anything that comes close. Sees blows coming and heals the party.",
                 choice: "Become an Oracle",
                 starter: "oracle_orbs",
-                moves: mm(1.1, 1.0, 1.0, 1.0, Some(P::Orb), false),
+                moves: mm(1.1, 1.0, 1.0, 1.0, Some(P::Orb)),
             },
             Gambler => JobInfo {
                 key: "gambler",
@@ -201,7 +199,7 @@ impl Job {
                 blurb: "Enchanted cards and loaded dice. Every throw is a bet - and the house usually wins.",
                 choice: "Become a Gambler",
                 starter: "gambler_deck",
-                moves: mm(1.05, 0.9, 1.0, 1.2, Some(P::Card), false),
+                moves: mm(1.05, 0.9, 1.0, 1.2, Some(P::Card)),
             },
             Engineer => JobInfo {
                 key: "engineer",
@@ -212,7 +210,7 @@ impl Job {
                 blurb: "Exploding cannon shots and turrets: one that shoots, one that heals the party.",
                 choice: "Become an Engineer",
                 starter: "engineer_cannon",
-                moves: mm(1.22, 1.12, 1.0, 0.85, Some(P::Cannonball), false),
+                moves: mm(1.22, 1.12, 1.0, 0.85, Some(P::Cannonball)),
             },
             Sniper => JobInfo {
                 key: "sniper",
@@ -223,7 +221,7 @@ impl Job {
                 blurb: "Hits from across the map. Stand still to steady your aim; the farther the target, the harder it hurts.",
                 choice: "Become a Sniper",
                 starter: "sniper_rifle",
-                moves: mm(1.28, 1.12, 1.0, 1.6, Some(P::Bullet), true),
+                moves: mm(1.28, 1.12, 1.0, 1.6, Some(P::Bullet)),
             },
         }
     }
@@ -275,9 +273,6 @@ pub fn apply_moves(job: Option<Job>, d: &mut AttackDef) {
         p.vx *= m.proj_speed;
         p.vy *= m.proj_speed;
         p.life *= m.proj_speed.max(1.0);
-        if m.pierce {
-            p.pierce = true;
-        }
         if let Some(s) = m.proj_style {
             if !matches!(p.style, ProjStyle::Caltrop | ProjStyle::Lightning | ProjStyle::Meteor) {
                 p.style = s;

@@ -200,6 +200,7 @@ impl Sim {
                     // going down: hand back every point for the new level
                     self.save.stats = stats::START_STATS;
                     self.save.ap = (to - 1) * stats::AP_PER_LEVEL;
+                    self.save.skill_levels.clear();
                 }
                 self.recompute_stats();
                 self.player.hp = self.player.max_hp;

@@ -31,6 +31,20 @@ pub const PACE_H: f32 = 0.8;
 /// Scale for vertical launch speeds (sqrt of the gravity ratio keeps arc heights).
 pub const PACE_V: f32 = 0.82;
 
+/// How much of an attack's listed knockback monsters (and duel opponents)
+/// really take, sideways and upward (0.21.0). Lower = they stay closer.
+/// Pulls and downward spikes keep their full strength.
+pub const ATTACK_KNOCK_SIDE: f32 = 0.45;
+pub const ATTACK_KNOCK_UP: f32 = 0.7;
+/// The same for abilities, which used to throw things the farthest.
+pub const SKILL_KNOCK_SIDE: f32 = 0.35;
+pub const SKILL_KNOCK_UP: f32 = 0.5;
+
+/// Scale a knockback (x along the attack, y negative = up).
+pub fn soften(kb: (f32, f32), side: f32, up: f32) -> (f32, f32) {
+    (if kb.0 > 0.0 { kb.0 * side } else { kb.0 }, if kb.1 < 0.0 { kb.1 * up } else { kb.1 })
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Body {
     pub pos: V2, // top-left

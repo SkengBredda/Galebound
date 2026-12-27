@@ -116,6 +116,8 @@ pub struct AttackState {
     pub hit_ids: Vec<u32>,
     /// Set when this attack is an ability from the hotbar.
     pub skill: Option<&'static SkillDef>,
+    /// The ability's level (1 for a basic attack).
+    pub level: u32,
     /// Multi-hit abilities clear `hit_ids` once per wave.
     pub wave: u8,
 }
@@ -393,6 +395,8 @@ pub struct Projectile {
     pub blast: f32,
     /// Bounces on to another monster this many more times (Ricochet).
     pub bounces: u8,
+    /// Falls past everything and goes off at this height (sky abilities).
+    pub land_y: Option<f32>,
 }
 
 /// How far a ricocheting bullet looks for its next target.
@@ -1348,7 +1352,9 @@ impl Sim {
                 let friction = if grounded { 1900.0 } else { 520.0 };
                 let a = p.attack.as_ref().unwrap();
                 let lunging = a.def.lunge.is_some() && a.phase() == AttackPhase::Active;
-                if !lunging {
+                if a.def.rooted {
+                    p.body.vel.x = 0.0;
+                } else if !lunging {
                     let target = if grounded { 0.0 } else { ax * run * 0.6 };
                     p.body.vel.x = approach(p.body.vel.x, target, friction * dt);
                 }
@@ -1439,7 +1445,7 @@ impl Sim {
                 }
                 p.state = PState::Attack;
                 p.state_t = 0.0;
-                p.attack = Some(AttackState { kind, def, t: 0.0, fired: false, hit_ids: Vec::new(), skill: None, wave: 0 });
+                p.attack = Some(AttackState { kind, def, t: 0.0, fired: false, hit_ids: Vec::new(), skill: None, level: 1, wave: 0 });
                 p.since_combat = 0.0;
             }
         }
@@ -1555,10 +1561,10 @@ impl Sim {
                 }
             }
             let (center, facing, magic, class) = (p.body.center(), p.facing, p.info.magic, p.class);
-            let skill = a.skill;
+            let (skill, level) = (a.skill, a.level);
             let mult = p.info.power * p.stats.attack_mult(p.info.magic);
             let job = self.save.job;
-            self.attack_effects(None, Team::Player, &def, kind, skill, center, facing, mult, magic, class, job, 0);
+            self.attack_effects(None, Team::Player, &def, kind, skill, level, center, facing, mult, magic, class, job, 0);
             if self.online {
                 self.outbox.push(ClientMsg::Act(net::ActNet {
                     id: 0,
@@ -1567,6 +1573,7 @@ impl Sim {
                     x: center.x,
                     y: center.y,
                     facing: if facing < 0.0 { -1 } else { 1 },
+                    level,
                 }));
             }
             if def.damage > 0.0 && kind.is_heavy() {
@@ -1583,18 +1590,18 @@ impl Sim {
                     if wave != a.wave {
                         a.wave = wave;
                         a.hit_ids.clear();
-                        fire_again = def.projectile.is_some().then_some((a.skill, wave));
+                        fire_again = def.projectile.is_some().then_some((a.skill, a.level, wave));
                     }
                 }
             }
         }
         // ...and the ones that shoot fire once per wave
-        if let Some((skill, wave)) = fire_again {
+        if let Some((skill, level, wave)) = fire_again {
             let p = &self.player;
             let (center, facing, magic, class) = (p.body.center(), p.facing, p.info.magic, p.class);
             let mult = p.info.power * p.stats.attack_mult(p.info.magic);
             let job = self.save.job;
-            self.attack_effects(None, Team::Player, &def, kind, skill, center, facing, mult, magic, class, job, wave);
+            self.attack_effects(None, Team::Player, &def, kind, skill, level, center, facing, mult, magic, class, job, wave);
         }
         // Active hitbox
         let p = &self.player;
@@ -1652,7 +1659,7 @@ impl Sim {
     /// visible swing and any projectiles. `team` is Player for your own
     /// attacks (they hit monsters) and Ally for other players' (just shown).
     #[allow(clippy::too_many_arguments)]
-    fn attack_effects(&mut self, owner: Option<u32>, team: Team, def: &AttackDef, kind: AttackKind, skill: Option<&'static SkillDef>, c: V2, facing: f32, mult: f32, magic: bool, class: ClassId, job: Option<Job>, wave: u8) {
+    fn attack_effects(&mut self, owner: Option<u32>, team: Team, def: &AttackDef, kind: AttackKind, skill: Option<&'static SkillDef>, level: u32, c: V2, facing: f32, mult: f32, magic: bool, class: ClassId, job: Option<Job>, wave: u8) {
         let (fx, hits) = match skill.map(|s| (s.fx, s.effect)) {
             Some((fx, SkillEffect::Strike { hits, .. })) => (Some(fx), hits),
             _ => (None, 1),
@@ -1700,7 +1707,7 @@ impl Sim {
                 what: SwingWhat::Shot,
             });
         }
-        let (dmg, kbx, kby, hs, crit_bonus) = match skill.map(|s| s.effect) {
+        let (dmg, kbx, kby, hs, crit_bonus) = match skill.map(|s| s.effect_at(level)) {
             Some(SkillEffect::Strike { damage, crit_bonus, .. }) => (damage, def.kbx, def.kby, def.hitstun, crit_bonus),
             _ => {
                 let (d, x, y, h) = classes::projectile_damage(class, kind);
@@ -1765,6 +1772,7 @@ impl Sim {
                 blast,
                 range: max_range(pd.style, team),
                 bounces: if skill.map(|s| s.id) == Some("ricochet") { RICOCHET_BOUNCES } else { 0 },
+                land_y: None,
             });
         }
         }
@@ -1810,7 +1818,7 @@ impl Sim {
         if a.kind == net::ACT_SKILL {
             if let Some(s) = skill {
                 self.cast_effect(Some(a.id), s, c, class, job);
-                match s.effect {
+                match s.effect_at(a.level) {
                     // their turret / hawk appears for you to see too
                     SkillEffect::Summon { kind, secs, damage, period } => {
                         self.ghost_summon(a.id, c, facing, kind, secs, damage, period, job);
@@ -1833,7 +1841,7 @@ impl Sim {
         }
         let Some(kind) = AttackKind::from_index(a.kind) else { return };
         let def = match skill {
-            Some(s) => match skills::skill_attack_job(class, job, s) {
+            Some(s) => match skills::skill_attack_job(class, job, s, a.level) {
                 Some(d) => d,
                 None => return,
             },
@@ -1849,12 +1857,12 @@ impl Sim {
             }
         }
         let magic = class.info().magic;
-        self.attack_effects(Some(a.id), Team::Ally, &def, kind, skill, c, facing, 0.0, magic, class, job, 0);
+        self.attack_effects(Some(a.id), Team::Ally, &def, kind, skill, a.level, c, facing, 0.0, magic, class, job, 0);
         // a burst: the later shots, strung out behind the first
         if let (Some(SkillEffect::Strike { hits, .. }), Some(p)) = (skill.map(|s| s.effect), def.projectile) {
             for wave in 1..hits {
                 let back = p.vx * def.active / hits as f32 * wave as f32 * 0.5;
-                self.attack_effects(Some(a.id), Team::Ally, &def, kind, skill, V2::new(c.x - facing * back.min(70.0 * wave as f32), c.y), facing, 0.0, magic, class, job, wave);
+                self.attack_effects(Some(a.id), Team::Ally, &def, kind, skill, a.level, V2::new(c.x - facing * back.min(70.0 * wave as f32), c.y), facing, 0.0, magic, class, job, wave);
             }
         }
     }
@@ -1997,7 +2005,12 @@ impl Sim {
             self.float(V2::new(c.x, c.y - 70.0), format!("LEVEL UP! Lv.{}", self.save.level), FloatKind::Heal);
             self.toast(
                 &format!("Level {}!", self.save.level),
-                &format!("+{} ability points to spend (Character window). HP and Mana restored.", gained * stats::AP_PER_LEVEL),
+                &format!(
+                    "+{} ability points (Character window) and +{} skill point{} (Abilities window). HP and Mana restored.",
+                    gained * stats::AP_PER_LEVEL,
+                    gained * skills::SKILL_POINTS_PER_LEVEL,
+                    if gained * skills::SKILL_POINTS_PER_LEVEL == 1 { "" } else { "s" }
+                ),
             );
             self.learn_new_skills(old_level);
             if self.save.level >= classes::CLASS_CHANGE_LEVEL && old_level < classes::CLASS_CHANGE_LEVEL && self.save.class == ClassId::Novice {
@@ -2168,8 +2181,9 @@ impl Sim {
             }
         }
         self.save.inventory.equip[slot] = Some(wid);
-        // Give every spent ability point back, so the build can be remade
-        // around the new class's main stats.
+        // Give every spent point back, so the build can be remade around the
+        // new class's main stats and abilities.
+        self.save.skill_levels.clear();
         let spent = (self.save.stats.total() - stats::START_STATS.total()).max(0) as u32;
         self.save.stats = stats::START_STATS;
         self.save.ap += spent;
@@ -2204,7 +2218,45 @@ impl Sim {
         self.wants_save = true;
     }
 
-    /// Skill Reset Coupon: refund every spent ability point.
+    /// Skill points left to spend.
+    pub fn skill_points(&self) -> u32 {
+        skills::points_left(self.save.level, &self.save.skill_levels)
+    }
+
+    /// Can this ability go up a level now? If not, why.
+    pub fn can_level_skill(&self, s: &SkillDef) -> Result<(), String> {
+        let lv = self.save.skill_level(s.id);
+        if !skills::knows_job(self.save.class, self.save.job, self.save.level, s) {
+            return Err(format!("Learn it first (Lv.{})", s.level));
+        }
+        if lv >= skills::MAX_SKILL_LEVEL {
+            return Err("Already at the highest level".into());
+        }
+        let need = skills::level_needed(s, lv + 1);
+        if self.save.level < need {
+            return Err(format!("Reach Lv.{} first", need));
+        }
+        if self.skill_points() == 0 {
+            return Err("No skill points left - you get one every level".into());
+        }
+        Ok(())
+    }
+
+    /// Spend a skill point on an ability.
+    pub fn level_skill(&mut self, id: &str) -> Result<u32, String> {
+        let s = skills::skill(id).ok_or("No such ability")?;
+        self.can_level_skill(s)?;
+        let lv = self.save.skill_level(id) + 1;
+        self.save.skill_levels.retain(|l| l.0 != id);
+        self.save.skill_levels.push((id.to_string(), lv));
+        let c = self.player.body.center();
+        self.burst(c, FxKind::LevelUp, if skills::MILESTONES.contains(&lv) { 40 } else { 16 }, 240.0);
+        self.float(V2::new(c.x, c.y - 70.0), format!("{} Lv.{}", s.name, lv), FloatKind::Heal);
+        self.wants_save = true;
+        Ok(lv)
+    }
+
+    /// Skill Reset Coupon: refund every spent ability point and skill point.
     pub fn reset_ability_points(&mut self) -> Result<u32, String> {
         if self.player.state == PState::Dead {
             return Err("You can't do that while defeated".into());
@@ -2213,16 +2265,18 @@ impl Sim {
             return Err("You need a Skill Reset Coupon".into());
         }
         let spent = (self.save.stats.total() - stats::START_STATS.total()).max(0) as u32;
-        if spent == 0 {
-            return Err("You haven't spent any ability points".into());
+        let skill_spent: u32 = self.save.skill_levels.iter().map(|l| l.1 - 1).sum();
+        if spent == 0 && skill_spent == 0 {
+            return Err("You haven't spent any points".into());
         }
         self.save.inventory.remove("skill_reset_coupon", 1);
+        self.save.skill_levels.clear();
         self.save.stats = stats::START_STATS;
         self.save.ap += spent;
         self.recompute_stats();
         let c = self.player.body.center();
         self.burst(c, FxKind::LevelUp, 30, 260.0);
-        self.toast("Ability points reset", &format!("{} points refunded. Spend them in the Character window.", spent));
+        self.toast("Points reset", &format!("{} ability points (Character window) and {} skill points (Abilities window) refunded.", spent, skill_spent));
         self.wants_save = true;
         Ok(spent)
     }
@@ -2256,7 +2310,7 @@ impl Sim {
                     self.save.hotbar[i] = HotbarSlot::Skill(s.id.to_string());
                 }
             }
-            self.toast("New ability!", &format!("{} - {}", s.name, s.desc));
+            self.toast("New ability!", &format!("{} - {}", s.name, s.text(self.save.skill_level(s.id))));
         }
     }
 
@@ -2336,14 +2390,15 @@ impl Sim {
             return false;
         }
         let c = p.body.center();
-        match s.effect {
+        let level = self.save.skill_level(s.id);
+        match s.effect_at(level) {
             SkillEffect::Strike { anim, .. } => {
-                let Some(def) = skills::skill_attack_job(class, job, s) else { return false };
+                let Some(def) = skills::skill_attack_job(class, job, s, level) else { return false };
                 let p = &mut self.player;
                 p.state = PState::Attack;
                 p.state_t = 0.0;
                 p.attack_buffer = None;
-                p.attack = Some(AttackState { kind: anim, def, t: 0.0, fired: false, hit_ids: Vec::new(), skill: Some(s), wave: 0 });
+                p.attack = Some(AttackState { kind: anim, def, t: 0.0, fired: false, hit_ids: Vec::new(), skill: Some(s), level, wave: 0 });
                 p.since_combat = 0.0;
             }
             SkillEffect::Buff { mods, secs } => {
@@ -2363,13 +2418,13 @@ impl Sim {
                     self.float(V2::new(c.x, c.y - 50.0), format!("+{}", h as i32), FloatKind::Heal);
                 }
             }
-            SkillEffect::Party { mods, secs, hp } => self.party_skill(s, mods, secs, hp),
-            SkillEffect::Summon { kind, secs, damage, period } => self.summon(kind, secs, damage, period),
-            SkillEffect::Gamble => self.gamble(s),
+            SkillEffect::Party { .. } => self.party_skill(s, level),
+            SkillEffect::Summon { kind, secs, damage, period } => self.summon(kind, secs, damage, period, level),
+            SkillEffect::Gamble => self.gamble(s, level),
         }
         if self.online && !matches!(s.effect, SkillEffect::Strike { .. }) {
             // attacks are announced when they swing; buffs and heals now
-            self.outbox.push(ClientMsg::Act(net::ActNet { id: 0, kind: net::ACT_SKILL, skill: s.id.to_string(), x: c.x, y: c.y, facing: if self.player.facing < 0.0 { -1 } else { 1 } }));
+            self.outbox.push(ClientMsg::Act(net::ActNet { id: 0, kind: net::ACT_SKILL, skill: s.id.to_string(), x: c.x, y: c.y, facing: if self.player.facing < 0.0 { -1 } else { 1 }, level }));
         }
         let p = &mut self.player;
         if !matches!(s.effect, SkillEffect::Strike { .. }) {
@@ -2378,7 +2433,7 @@ impl Sim {
         }
         p.mp -= s.mp;
         p.cooldowns.retain(|c| c.0 != s.id);
-        p.cooldowns.push((s.id, s.cooldown));
+        p.cooldowns.push((s.id, s.cooldown_at(level)));
         if !matches!(s.effect, SkillEffect::Strike { .. }) {
             self.cast_effect(None, s, c, class, job);
         }
@@ -2964,6 +3019,7 @@ impl Sim {
                     magic: matches!(style, ProjStyle::Orb | ProjStyle::Star | ProjStyle::Bolt),
                     travelled: 0.0,
                     blast: 0.0,
+                    land_y: None,
                     bounces: 0,
                 range: max_range(style, Team::Enemy),
                 });
@@ -3090,7 +3146,7 @@ impl Sim {
             }
             ServerMsg::TradeDone { with, give, give_gold, get, get_gold } => self.trade_done(&with, &give, give_gold, &get, get_gold),
             ServerMsg::Grant { gold, cost, items, reason } => self.grant(gold, cost, &items, &reason),
-            ServerMsg::Aid { from, skill } => self.receive_aid(&from, &skill),
+            ServerMsg::Aid { from, skill, level } => self.receive_aid(&from, &skill, level),
             m @ (ServerMsg::Admins { .. } | ServerMsg::AdminPlayers(_) | ServerMsg::AdminLog { .. } | ServerMsg::AdminDo { .. } | ServerMsg::Duel { .. } | ServerMsg::DuelHit { .. }) => self.pvp_apply(m),
             _ => {}
         }
@@ -3910,6 +3966,7 @@ impl Sim {
                 magic: matches!(s.style, ProjStyle::Orb | ProjStyle::Star | ProjStyle::Bolt),
                 travelled: 0.0,
                 blast: 0.0,
+                land_y: None,
                 bounces: 0,
                 range: max_range(s.style, Team::Enemy),
             });
@@ -3987,8 +4044,15 @@ impl Sim {
                     p.life = p.life.min(0.06);
                 }
             }
+            if let Some(y) = p.land_y {
+                // a sky ability: nothing stops it before it reaches its height
+                if p.pos.y < y && p.life > 0.0 {
+                    continue;
+                }
+                p.pos.y = p.pos.y.min(y);
+            }
             let r = p.aabb();
-            let in_solid = solids.iter().any(|s| s.overlaps(&r));
+            let in_solid = p.land_y.is_some() || solids.iter().any(|s| s.overlaps(&r));
             if p.blast > 0.0 && p.team != Team::Enemy {
                 // blasts go off on the ground, at the end of their flight, or on a monster
                 let on_foe = p.team == Team::Player
@@ -4659,7 +4723,7 @@ mod tests {
                 fx: crate::save::FxCat::Weapon,
                 team: Team::Player, pos: V2::new(c.x, c.y - 200.0), vel: V2::new(900.0, 0.0), w: 10.0, h: 10.0, gravity: 0.0,
                 life: 30.0, max_life: 30.0, pierce: true, damage: 1.0, kb: V2::ZERO, hitstun: 0.0, style, hit_ids: vec![],
-                grounded: false, heavy: false, crit_bonus: 0.0, magic: false, travelled: 0.0, bounces: 0, blast: 0.0,
+                grounded: false, heavy: false, crit_bonus: 0.0, magic: false, travelled: 0.0, bounces: 0, blast: 0.0, land_y: None,
                 range: max_range(style, Team::Player),
             });
             run(&mut s, 3.0, InputState::default());
@@ -5522,6 +5586,100 @@ mod tests {
         assert_eq!((most, fired), (1, 5));
         assert!(s.projectiles.iter().all(|p| !p.pierce));
         assert!(!classes::attack_for(ClassId::Windrunner, Some(Job::WitchHunter), AttackKind::LightSide).projectile.unwrap().pierce);
+    }
+
+    /// Dead Eye and Headshot hold you still, even out of a run; so does the
+    /// heavy shot on a direction, which used to hop.
+    #[test]
+    fn planted_shots_do_not_move_you() {
+        for (id, job) in [("dead_eye", None), ("headshot", Some(Job::Sniper)), ("", None), ("", Some(Job::Sniper))] {
+            let mut s = job_sim(ClassId::Gunslinger, Job::Sniper, &[]);
+            s.save.job = job;
+            let run = if id.is_empty() { 0 } else { 40 };
+            for _ in 0..run {
+                s.tick(&press(&[Action::Right], &[]));
+            }
+            let at = s.player.body.center();
+            if id.is_empty() {
+                s.tick(&press(&[Action::Heavy], &[Action::Left]));
+            } else {
+                assert!(s.use_skill(skills::skill(id).unwrap()));
+            }
+            assert_eq!(s.player.state, PState::Attack, "{} {:?}", id, job);
+            let mut shots = 0;
+            while s.player.state == PState::Attack {
+                s.tick(&press(&[], &[]));
+                shots = shots.max(s.projectiles.len());
+            }
+            let d = s.player.body.center() - at;
+            assert!(shots > 0 && d.x.abs() < 4.0 && d.y.abs() < 1.0, "{} {:?} moved {:?}", id, job, d);
+        }
+    }
+
+    /// Skill points: one per level, spent on abilities you know, given back
+    /// by a coupon; a higher level hits harder.
+    #[test]
+    fn abilities_level_up_with_skill_points() {
+        let mut s = new_sim(ClassId::Vanguard);
+        s.save.level = 14;
+        s.recompute_stats();
+        assert_eq!(s.skill_points(), 13);
+        assert!(s.level_skill("iron_bastion").is_err(), "not learned yet");
+        assert_eq!(s.level_skill("shield_slam"), Ok(2));
+        assert_eq!(s.level_skill("shield_slam"), Ok(3));
+        assert!(s.level_skill("shield_slam").is_err(), "level 4 needs Lv.16");
+        assert_eq!(s.skill_points(), 11);
+        for _ in 0..6 {
+            s.level_skill("power_strike").unwrap();
+        }
+        let ps = skills::skill("power_strike").unwrap();
+        s.player.mp = s.player.max_mp;
+        assert!(s.use_skill(ps));
+        let d = s.player.attack.as_ref().unwrap().def.damage;
+        assert!((d - 24.0 * 1.3).abs() < 0.01, "level 7: {}", d);
+        assert!((s.player.cooldown(ps.id) - 3.6).abs() < 0.01, "past the level 5 milestone");
+        // saved and loaded
+        let back = crate::save::decode_character(&crate::save::encode_character(&s.save)).unwrap();
+        assert_eq!((back.skill_level("power_strike"), back.skill_level("shield_slam"), back.skill_level("war_cry")), (7, 3, 1));
+        // a coupon hands them all back
+        s.save.inventory.add("skill_reset_coupon", 1);
+        s.reset_ability_points().unwrap();
+        assert_eq!((s.skill_points(), s.save.skill_level("power_strike")), (13, 1));
+    }
+
+    /// How far each ranged ability pushes a monster: it stays in the fight.
+    #[test]
+    fn abilities_do_not_throw_monsters_across_the_screen() {
+        for (class, job, id) in [
+            (ClassId::Gunslinger, Job::Sniper, "headshot"),
+            (ClassId::Gunslinger, Job::Sniper, "dead_eye"),
+            (ClassId::Windrunner, Job::BeastMaster, "stampede_arrow"),
+            (ClassId::Windrunner, Job::BeastMaster, "storm_arrow"),
+            (ClassId::Aethermancer, Job::Oracle, "meteor"),
+        ] {
+            let mut s = job_sim(class, job, &[]);
+            s.player.facing = 1.0;
+            s.player.invuln = 99.0;
+            let f = s.player.body.feet();
+            let mut e = Enemy::new(9000, EnemyKind::Gravecap, f.x + 200.0, f.y, None, &mut s.rng);
+            e.hp = 1.0e9;
+            e.max_hp = 1.0e9;
+            s.enemies.push(e);
+            assert!(s.use_skill(skills::skill(id).unwrap()));
+            let (mut from, mut far) = (None, 0.0f32);
+            for _ in 0..300 {
+                let x = s.enemies[0].body.center().x;
+                s.tick(&press(&[], &[]));
+                match (from, s.enemies[0].state) {
+                    (None, EState::Hitstun) => from = Some(x),
+                    (Some(x0), EState::Hitstun) => far = far.max((s.enemies[0].body.center().x - x0).abs()),
+                    (Some(_), _) => break,
+                    _ => {}
+                }
+            }
+            println!("{} pushes {:.0} px", id, far);
+            assert!(from.is_some() && far < 50.0, "{} pushed it {} px", id, far);
+        }
     }
 
     /// Vantage Point carries the Sniper backward, safely.

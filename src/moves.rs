@@ -803,7 +803,7 @@ pub fn motion_for(class: ClassId, job: Option<Job>, kind: AttackKind) -> Motion 
             AirSide => SplitShot,
             AirDown => DownShot,
             HeavyNeutral => TwinVolley,
-            HeavySide => Cartwheel,
+            HeavySide => CrossShot,
             HeavyDown => BackflipShot,
             AirHeavyNeutral => Corkscrew,
             AirHeavyDown => RainShot,
@@ -864,12 +864,11 @@ fn job_motion(job: Job, kind: AttackKind) -> Option<Motion> {
         (Job::Engineer, HeavyNeutral | HeavyDown) => CannonBlast,
         (Job::Engineer, LightNeutral | AirNeutral) => StaffCrack,
         (Job::Engineer, LightDown) => ShinCut,
-        (Job::Engineer, HeavySide) => ShoulderBash,
+        (Job::Engineer, HeavySide) => CannonShot,
         (Job::Engineer, AirHeavyNeutral) => Rise,
         (Job::Sniper, LightSide | AirSide) => Shoulder,
         (Job::Sniper, HeavyNeutral) => KneelShot,
         (Job::Sniper, LightNeutral) => Elbow,
-        (Job::Sniper, HeavySide) => VantageLeap,
         (Job::Sniper, AirHeavyNeutral) => GaleLeap,
         _ => return None,
     })
@@ -1629,11 +1628,12 @@ pub fn keys(m: Motion) -> Option<[Key; 4]> {
             k(6.0, 0.0, (46.0, 42.0), (-42.0, 14.0), (66.0, 44.0), (84.0, 0.0), 122.0).w2(90.0).shout(),
             k(-2.0, 0.0, (22.0, 14.0), (-18.0, 16.0), (30.0, 90.0), (20.0, 90.0), 130.0),
         ],
-        Cartwheel => [
-            k(24.0, 0.0, (40.0, 60.0), (-40.0, 20.0), (120.0, 10.0), (100.0, 10.0), 130.0).spin(20.0),
-            k(0.0, -2.0, (46.0, 4.0), (-46.0, 4.0), (176.0, 0.0), (90.0, 0.0), 176.0).w2(-90.0).air().spin(170.0).shout().hair(0.2, 0.3),
-            k(0.0, 0.0, (50.0, 10.0), (-50.0, 10.0), (170.0, 0.0), (100.0, 0.0), 176.0).w2(90.0).air().spin(280.0).hair(0.2, 0.3),
-            k(-6.0, 0.0, (30.0, 14.0), (-20.0, 20.0), (84.0, 10.0), (-60.0, 40.0), 92.0).spin(360.0),
+        // feet planted, both guns out over one another
+        CrossShot => [
+            k(4.0, 0.0, (34.0, 30.0), (-30.0, 22.0), (40.0, 100.0), (20.0, 110.0), 130.0),
+            k(12.0, 0.0, (50.0, 46.0), (-46.0, 10.0), (90.0, 0.0), (80.0, 8.0), 90.0).w2(90.0).shout(),
+            k(-4.0, 0.0, (46.0, 34.0), (-42.0, 14.0), (100.0, 20.0), (92.0, 24.0), 124.0).w2(118.0).hair(-0.3, 0.2),
+            k(0.0, 0.0, (20.0, 12.0), (-16.0, 14.0), (40.0, 90.0), (20.0, 90.0), 120.0),
         ],
         // not even looking
         BehindBack => [

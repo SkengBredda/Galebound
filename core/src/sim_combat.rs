@@ -21,6 +21,12 @@ pub const SKY_RANGE: f32 = 460.0;
 pub const SKY_TARGETS: usize = 4;
 /// Height lightning and meteors fall from.
 const SKY_HEIGHT: f32 = 430.0;
+/// Sky abilities only pick monsters this close to your own height (measured
+/// from your middle to the nearest part of them), so ones on a platform
+/// above or below are left alone.
+const SKY_LEVEL: f32 = 44.0;
+/// Casting in mid-air: how far down to look for the floor below you.
+const SKY_DROP: f32 = 500.0;
 /// Thunder Palm: how far the lightning jumps, how many extra foes, and their share of the damage.
 pub const CHAIN_RANGE: f32 = 280.0;
 pub const CHAIN_TARGETS: usize = 3;
@@ -138,20 +144,49 @@ impl Sim {
         }
     }
 
+    /// The height sky abilities land at when cast from `c`: level with your
+    /// middle as you stand, or as you would stand on the floor below you if
+    /// you're in the air.
+    fn sky_floor(&self, c: V2) -> f32 {
+        let feet = c.y + PLAYER_H * 0.5;
+        self.solids_with_gates()
+            .iter()
+            .chain(self.map.platforms.iter())
+            .filter(|s| c.x >= s.x && c.x <= s.x + s.w && s.y >= feet - 6.0 && s.y <= feet + SKY_DROP)
+            .map(|s| s.y - PLAYER_H * 0.5)
+            .min_by(|a, b| a.total_cmp(b))
+            .unwrap_or(c.y)
+    }
+
+    /// Monsters (and a duel opponent) a sky ability landing at height `y`
+    /// may aim for. Flyers count as long as the blast can reach them.
+    fn sky_targets(&self, y: f32, blast: f32) -> Vec<V2> {
+        let gap = |b: &Aabb| (b.y - y).max(y - (b.y + b.h)).max(0.0);
+        self.enemies
+            .iter()
+            .filter(|e| e.state != EState::Dying && gap(&e.body.aabb()) <= if e.is_floater() { blast * 0.9 } else { SKY_LEVEL })
+            .map(|e| V2::new(e.body.center().x, y))
+            .chain(self.duel_foe().filter(|f| gap(&f.1) <= SKY_LEVEL).map(|f| V2::new(f.1.center().x, y)))
+            .collect()
+    }
+
     /// Arcane Bolt / Meteor: instead of flying from your hand, they come
-    /// down from the sky onto targets in front of you. Returns true if it
-    /// handled the projectile.
+    /// down from the sky onto targets in front of you. They fall past
+    /// anything in the way and go off at your own height (`Projectile::land_y`).
+    /// Returns true if it handled the projectile.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn sky_cast(&mut self, team: Team, pd: &ProjectileDef, c: V2, facing: f32, damage: f32, kb: V2, hitstun: f32, crit_bonus: f32, magic: bool) -> bool {
+        if !matches!(pd.style, ProjStyle::Lightning | ProjStyle::Meteor) {
+            return false;
+        }
+        let c = V2::new(c.x, self.sky_floor(c));
         match pd.style {
             ProjStyle::Lightning => {
+                let blast = pd.spread.max(60.0);
                 // the nearest few foes in front (or a spot on the ground ahead)
                 let mut targets: Vec<(f32, V2)> = self
-                    .enemies
-                    .iter()
-                    .filter(|e| e.state != EState::Dying)
-                    .map(|e| e.body.center())
-                    .chain(self.duel_foe().map(|f| f.1.center()))
+                    .sky_targets(c.y, blast)
+                    .into_iter()
                     .filter(|t| (t.x - c.x) * facing > -60.0 && (*t - c).len() < SKY_RANGE)
                     .map(|t| ((t - c).len(), t))
                     .collect();
@@ -172,7 +207,7 @@ impl Sim {
                         gravity: 0.0,
                         life: pd.life,
                         max_life: pd.life,
-                        pierce: true,
+                        pierce: false,
                         damage,
                         kb,
                         hitstun,
@@ -184,7 +219,8 @@ impl Sim {
                         magic,
                         travelled: 0.0,
                         range: SKY_HEIGHT + 600.0,
-                        blast: pd.spread.max(60.0),
+                        blast,
+                        land_y: Some(t.y),
                         bounces: 0,
                     });
                     let seed = self.rng.next_u32();
@@ -196,16 +232,14 @@ impl Sim {
                 self.zaps.push(Zap { fx: crate::save::FxCat::Skill, mine: team == Team::Player, a: hand, b: V2::new(hand.x, hand.y - 70.0), life: 0.18, max_life: 0.18, seed, kind: ZapKind::Spark });
                 true
             }
-            ProjStyle::Meteor => {
+            _ => {
+                let blast = pd.spread.max(120.0);
                 let target = self
-                    .enemies
-                    .iter()
-                    .filter(|e| e.state != EState::Dying)
-                    .map(|e| e.body.center())
-                    .chain(self.duel_foe().map(|f| f.1.center()))
+                    .sky_targets(c.y, blast)
+                    .into_iter()
                     .filter(|t| (t.x - c.x) * facing > 0.0 && (*t - c).len() < 560.0)
                     .min_by(|a, b| (*a - c).len().total_cmp(&(*b - c).len()))
-                    .unwrap_or(V2::new(c.x + facing * 300.0, c.y + 30.0));
+                    .unwrap_or(V2::new(c.x + facing * 300.0, c.y));
                 let start = V2::new(target.x - facing * 260.0, target.y - SKY_HEIGHT);
                 let d = target - start;
                 let speed = pd.vx.abs().max(900.0);
@@ -220,7 +254,7 @@ impl Sim {
                     gravity: 0.0,
                     life: pd.life,
                     max_life: pd.life,
-                    pierce: true,
+                    pierce: false,
                     damage,
                     kb,
                     hitstun,
@@ -232,12 +266,12 @@ impl Sim {
                     magic,
                     travelled: 0.0,
                     range: d.len() + 400.0,
-                    blast: pd.spread.max(120.0),
+                    blast,
+                    land_y: Some(target.y),
                     bounces: 0,
                 });
                 true
             }
-            _ => false,
         }
     }
 
@@ -491,7 +525,7 @@ mod tests {
         let mut p = Projectile {
             fx: crate::save::FxCat::Weapon,
             team: Team::Player, pos: c, vel: V2::new(900.0, 0.0), w: 10.0, h: 4.0, gravity: 0.0, life: 1.0, max_life: 1.0, pierce: false, damage: 1.0, kb: V2::ZERO,
-            hitstun: 0.1, style: ProjStyle::Arrow, hit_ids: vec![], grounded: false, heavy: false, crit_bonus: 0.0, magic: false, travelled: 0.0, range: 760.0, bounces: 0, blast: 0.0,
+            hitstun: 0.1, style: ProjStyle::Arrow, hit_ids: vec![], grounded: false, heavy: false, crit_bonus: 0.0, magic: false, travelled: 0.0, range: 760.0, bounces: 0, blast: 0.0, land_y: None,
         };
         s.aim_projectile(&mut p, 1.0);
         assert!(p.vel.y < -200.0, "arrow should angle up toward the flyer: {:?}", p.vel);
@@ -542,6 +576,49 @@ mod tests {
         assert!(boomed);
         let hurt = s.enemies.iter().zip(&hp0).filter(|(e, h)| e.hp < **h || e.state == EState::Dying).count();
         assert_eq!(hurt, 3, "the blast hits the whole group");
+    }
+
+    /// 0.21.0: a platform overhead with a monster on it doesn't catch the
+    /// meteor or the lightning; they land where the caster stands.
+    #[test]
+    fn sky_abilities_land_level_with_the_caster() {
+        for id in ["meteor", "arcane_bolt"] {
+            for in_the_air in [false, true] {
+                let mut s = sim(ClassId::Aethermancer);
+                s.player.facing = 1.0;
+                for _ in 0..60 {
+                    s.tick(&InputState::default());
+                }
+                assert!(s.player.body.on_ground);
+                s.enemies.clear();
+                let c = s.player.body.center();
+                // solid ledges just over the monsters' heads, near and far
+                s.map.solids.push(Aabb::new(c.x + 60.0, c.y - 190.0, 400.0, 20.0));
+                s.map.platforms.push(Aabb::new(c.x + 60.0, c.y - 90.0, 400.0, 12.0));
+                put(&mut s, EnemyKind::Puffwool, 260.0, 0.0);
+                put(&mut s, EnemyKind::Puffwool, 120.0, -215.0);
+                put(&mut s, EnemyKind::Puffwool, 200.0, -110.0);
+                for e in &mut s.enemies {
+                    e.max_hp = 99_999.0;
+                    e.hp = 99_999.0;
+                }
+                if in_the_air {
+                    s.player.body.pos.y -= 80.0;
+                    s.player.body.on_ground = false;
+                }
+                assert!(s.use_skill(skills::skill(id).unwrap()));
+                let mut booms: Vec<V2> = vec![];
+                for _ in 0..120 {
+                    s.player.invuln = 99.0;
+                    s.tick(&InputState::default());
+                    booms.extend(s.booms.iter().filter(|b| b.life == b.max_life || b.life > 0.4).map(|b| b.pos));
+                }
+                assert!(!booms.is_empty(), "{} went off", id);
+                assert!(booms.iter().all(|b| (b.y - c.y).abs() < 3.0), "{} (in the air: {}) landed at {:?}, caster at {}", id, in_the_air, booms, c.y);
+                assert!(s.enemies[0].hp < 99_999.0, "{} hits the monster on your level", id);
+                assert_eq!(s.enemies[1].hp, 99_999.0, "{} leaves the one up on the ledge alone", id);
+            }
+        }
     }
 
     #[test]

@@ -1,12 +1,112 @@
 //! Class abilities. Abilities are learned automatically as you level (Novice
 //! abilities stay available after a class change) and are used from the
 //! hotbar (keys 1-8). Each has a Mana cost and a cooldown.
+//!
+//! **Ability levels (0.21.0).** An ability starts at level 1 when it's learned
+//! and goes up to [`MAX_SKILL_LEVEL`] with skill points, one per character
+//! level. The numbers in [`SKILLS`] are level 1; everything a level adds is
+//! set by the constants just below.
 
 use crate::classes::{self, AttackDef, AttackKind, ClassId, ProjStyle, ProjectileDef};
 use crate::jobs::Job;
 use crate::stats::StatMods;
 
 pub const HOTBAR_SLOTS: usize = 8;
+
+/// The highest level an ability can reach.
+pub const MAX_SKILL_LEVEL: u32 = 10;
+/// Skill points earned per character level.
+pub const SKILL_POINTS_PER_LEVEL: u32 = 1;
+/// Character levels between one ability level and the next: an ability learned
+/// at Lv 10 can be level 2 at Lv 12, level 3 at Lv 14 and so on.
+pub const LEVELS_PER_SKILL_LEVEL: u32 = 2;
+/// Each level above 1 adds this much of the level 1 value.
+pub const DAMAGE_PER_LEVEL: f32 = 0.05;
+pub const BUFF_PER_LEVEL: f32 = 0.04;
+pub const HEAL_PER_LEVEL: f32 = 0.04;
+pub const DURATION_PER_LEVEL: f32 = 0.03;
+/// Reaching one of these levels takes [`MILESTONE_COOLDOWN`] off the cooldown.
+pub const MILESTONES: [u32; 2] = [5, 10];
+pub const MILESTONE_COOLDOWN: f32 = 0.10;
+
+/// Abilities that hold you perfectly still until the shot is done.
+pub const ROOTED: &[&str] = &["dead_eye", "headshot"];
+
+/// `per` more for every level above 1.
+fn grow(level: u32, per: f32) -> f32 {
+    1.0 + per * (level.clamp(1, MAX_SKILL_LEVEL) - 1) as f32
+}
+
+/// How much harder an ability hits at this level (1.0 at level 1).
+pub fn damage_mult(level: u32) -> f32 {
+    grow(level, DAMAGE_PER_LEVEL)
+}
+
+/// A buff's bonuses at this level. Drawbacks don't get any worse.
+pub fn grow_mods(m: StatMods, level: u32) -> StatMods {
+    let k = grow(level, BUFF_PER_LEVEL);
+    let g = |v: f32| if v > 0.0 { v * k } else { v };
+    StatMods {
+        main: m.main,
+        hp: g(m.hp),
+        mp: g(m.mp),
+        patk: g(m.patk),
+        matk: g(m.matk),
+        pdef: g(m.pdef),
+        mdef: g(m.mdef),
+        crit: g(m.crit),
+        crit_dmg: g(m.crit_dmg),
+        atk_pct: g(m.atk_pct),
+        pdef_pct: g(m.pdef_pct),
+        mdef_pct: g(m.mdef_pct),
+        speed_pct: g(m.speed_pct),
+    }
+}
+
+/// How long a buff or summon that lasts `secs` at level 1 lasts at this level.
+pub fn grow_secs(secs: f32, level: u32) -> f32 {
+    secs * grow(level, DURATION_PER_LEVEL)
+}
+
+/// The character level needed to raise this ability to `level`.
+pub fn level_needed(s: &SkillDef, level: u32) -> u32 {
+    s.level + level.saturating_sub(1) * LEVELS_PER_SKILL_LEVEL
+}
+
+/// The highest level a character of this level could have the ability at.
+pub fn highest_level(s: &SkillDef, character_level: u32) -> u32 {
+    (1 + character_level.saturating_sub(s.level) / LEVELS_PER_SKILL_LEVEL).min(MAX_SKILL_LEVEL)
+}
+
+/// Skill points left to spend, for a character of this level with these
+/// ability levels.
+pub fn points_left(character_level: u32, levels: &[(String, u32)]) -> u32 {
+    let spent: u32 = levels.iter().map(|l| l.1.saturating_sub(1)).sum();
+    (character_level.saturating_sub(1) * SKILL_POINTS_PER_LEVEL).saturating_sub(spent)
+}
+
+fn pct(v: f32) -> i32 {
+    (v * 100.0).round() as i32
+}
+
+/// "+20% attack and +10% P.DEF, but -20% M.DEF"
+fn mods_text(m: &StatMods) -> String {
+    let all = [
+        (pct(m.atk_pct), "attack"),
+        (m.crit.round() as i32, "crit chance"),
+        (m.crit_dmg.round() as i32, "crit damage"),
+        (pct(m.speed_pct), "move speed"),
+        (pct(m.pdef_pct), "P.DEF"),
+        (pct(m.mdef_pct), "M.DEF"),
+    ];
+    let good: Vec<String> = all.iter().filter(|a| a.0 > 0).map(|a| format!("+{}% {}", a.0, a.1)).collect();
+    let bad: Vec<String> = all.iter().filter(|a| a.0 < 0).map(|a| format!("{}% {}", a.0, a.1)).collect();
+    let mut t = good.join(" and ");
+    if !bad.is_empty() {
+        t = format!("{}, but {}", t, bad.join(" and "));
+    }
+    t
+}
 
 /// Visual flavour (particles, flash and aura colour) for the client.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -80,6 +180,77 @@ pub struct SkillDef {
 }
 
 impl SkillDef {
+    /// The effect at this ability level.
+    pub fn effect_at(&self, level: u32) -> SkillEffect {
+        let mut e = self.effect;
+        match &mut e {
+            SkillEffect::Strike { damage, .. } => *damage *= damage_mult(level),
+            SkillEffect::Buff { mods, secs } => {
+                *mods = grow_mods(*mods, level);
+                *secs = grow_secs(*secs, level);
+            }
+            SkillEffect::Heal { hp, mp } => {
+                *hp *= grow(level, HEAL_PER_LEVEL);
+                *mp *= grow(level, HEAL_PER_LEVEL);
+            }
+            SkillEffect::Party { mods, secs, hp } => {
+                *mods = grow_mods(*mods, level);
+                *secs = grow_secs(*secs, level);
+                *hp *= grow(level, HEAL_PER_LEVEL);
+            }
+            SkillEffect::Summon { kind, secs, damage, .. } => {
+                *secs = grow_secs(*secs, level);
+                *damage *= if *kind == SummonKind::Mender { grow(level, HEAL_PER_LEVEL) } else { damage_mult(level) };
+            }
+            SkillEffect::Gamble => {}
+        }
+        e
+    }
+
+    /// The cooldown at this ability level.
+    pub fn cooldown_at(&self, level: u32) -> f32 {
+        let passed = MILESTONES.iter().filter(|m| level >= **m).count() as f32;
+        self.cooldown * (1.0 - MILESTONE_COOLDOWN * passed)
+    }
+
+    /// The description, with this level's numbers filled in: `{buff}`,
+    /// `{secs}` and `{heal}` in `desc` stand for the values that grow.
+    pub fn text(&self, level: u32) -> String {
+        let (mods, secs, heal) = match self.effect_at(level) {
+            SkillEffect::Buff { mods, secs } => (mods, secs, 0.0),
+            SkillEffect::Party { mods, secs, hp } => (mods, secs, hp),
+            SkillEffect::Heal { hp, .. } => (z(), 0.0, hp),
+            SkillEffect::Summon { secs, damage, .. } => (z(), secs, damage),
+            SkillEffect::Gamble => (z(), grow_secs(JACKPOT_SECS, level), 0.0),
+            SkillEffect::Strike { .. } => (z(), 0.0, 0.0),
+        };
+        self.desc
+            .replace("{buff}", &mods_text(&mods))
+            .replace("{secs}", &format!("{}", secs.round() as i32))
+            .replace("{heal}", &format!("{}", pct(heal)))
+    }
+
+    /// What raising the ability from `level` to the next one gives.
+    pub fn next_text(&self, level: u32) -> String {
+        let n = level + 1;
+        let mut t = match self.effect_at(n) {
+            SkillEffect::Strike { .. } => format!("{}% damage", pct(damage_mult(n))),
+            SkillEffect::Buff { mods, secs } => format!("{} for {} seconds", mods_text(&mods), secs.round() as i32),
+            SkillEffect::Heal { hp, .. } => format!("heals {}%", pct(hp)),
+            SkillEffect::Party { mods, secs, hp } => {
+                let buff = format!("{} for {} seconds", mods_text(&mods), secs.round() as i32);
+                if hp > 0.0 { format!("heals {}%, {}", pct(hp), buff) } else { buff }
+            }
+            SkillEffect::Summon { kind: SummonKind::Mender, secs, damage, .. } => format!("heals {}%, lasts {} seconds", pct(damage), secs.round() as i32),
+            SkillEffect::Summon { secs, .. } => format!("{}% damage, lasts {} seconds", pct(damage_mult(n)), secs.round() as i32),
+            SkillEffect::Gamble => format!("{}% stronger buffs for {} seconds", pct(grow(n, BUFF_PER_LEVEL) - 1.0), grow_secs(JACKPOT_SECS, n).round() as i32),
+        };
+        if MILESTONES.contains(&n) {
+            t += &format!(", and a {}s cooldown", tidy(self.cooldown_at(n)));
+        }
+        t
+    }
+
     pub fn kind_label(&self) -> &'static str {
         match self.effect {
             SkillEffect::Strike { proj: Some(_), .. } => "Ranged",
@@ -91,6 +262,15 @@ impl SkillDef {
             SkillEffect::Gamble => "Gamble",
         }
     }
+}
+
+/// How long the Gambler's Jackpot lasts at level 1.
+pub const JACKPOT_SECS: f32 = 30.0;
+
+/// 4.0 -> "4", 3.6 -> "3.6"
+pub fn tidy(v: f32) -> String {
+    let r = (v * 10.0).round() / 10.0;
+    format!("{}", r)
 }
 
 const fn z() -> StatMods {
@@ -148,7 +328,7 @@ pub const SKILLS: &[SkillDef] = &[
         level: 3,
         mp: 12.0,
         cooldown: 25.0,
-        desc: "Catch your breath and recover 25% of your HP.",
+        desc: "Catch your breath and recover {heal}% of your HP.",
         effect: SkillEffect::Heal { hp: 0.25, mp: 0.0 },
         fx: SkillFx::Holy,
     },
@@ -160,7 +340,7 @@ pub const SKILLS: &[SkillDef] = &[
         level: 6,
         mp: 10.0,
         cooldown: 30.0,
-        desc: "Plant your feet: +40% P.DEF for 15 seconds.",
+        desc: "Plant your feet: {buff} for {secs} seconds.",
         effect: SkillEffect::Buff { mods: StatMods { pdef_pct: 0.4, ..z() }, secs: 15.0 },
         fx: SkillFx::Steel,
     },
@@ -185,7 +365,7 @@ pub const SKILLS: &[SkillDef] = &[
         level: 12,
         mp: 20.0,
         cooldown: 45.0,
-        desc: "A rallying roar: +20% attack and +10% P.DEF for 30 seconds.",
+        desc: "A rallying roar: {buff} for {secs} seconds.",
         effect: SkillEffect::Buff { mods: StatMods { atk_pct: 0.2, pdef_pct: 0.1, ..z() }, secs: 30.0 },
         fx: SkillFx::Impact,
     },
@@ -209,7 +389,7 @@ pub const SKILLS: &[SkillDef] = &[
         level: 20,
         mp: 25.0,
         cooldown: 60.0,
-        desc: "Become a fortress: +60% P.DEF and +40% M.DEF for 20 seconds.",
+        desc: "Become a fortress: {buff} for {secs} seconds.",
         effect: SkillEffect::Buff { mods: StatMods { pdef_pct: 0.6, mdef_pct: 0.4, ..z() }, secs: 20.0 },
         fx: SkillFx::Steel,
     },
@@ -246,7 +426,7 @@ pub const SKILLS: &[SkillDef] = &[
         level: 15,
         mp: 18.0,
         cooldown: 40.0,
-        desc: "Wrap yourself in shadow: +25% Crit Chance and +15% move speed for 20 seconds.",
+        desc: "Wrap yourself in shadow: {buff} for {secs} seconds.",
         effect: SkillEffect::Buff { mods: StatMods { crit: 25.0, speed_pct: 0.15, ..z() }, secs: 20.0 },
         fx: SkillFx::Shadow,
     },
@@ -295,7 +475,7 @@ pub const SKILLS: &[SkillDef] = &[
         level: 15,
         mp: 16.0,
         cooldown: 40.0,
-        desc: "Centre yourself: +15% attack and +40% Crit Damage for 25 seconds.",
+        desc: "Centre yourself: {buff} for {secs} seconds.",
         effect: SkillEffect::Buff { mods: StatMods { atk_pct: 0.15, crit_dmg: 40.0, ..z() }, secs: 25.0 },
         fx: SkillFx::Storm,
     },
@@ -320,7 +500,7 @@ pub const SKILLS: &[SkillDef] = &[
         level: 10,
         mp: 8.0,
         cooldown: 4.0,
-        desc: "A heavy arrow that passes through every enemy in a line.",
+        desc: "A heavy arrow that pierces every enemy in a line.",
         effect: shot(HeavySide, 26.0, pr(1250.0, 0.0, 28.0, 6.0, 0.8, true, 1, 0.0, 0.0, ProjStyle::Arrow), (420.0, -200.0)),
         fx: SkillFx::Wind,
     },
@@ -344,7 +524,7 @@ pub const SKILLS: &[SkillDef] = &[
         level: 15,
         mp: 18.0,
         cooldown: 45.0,
-        desc: "Sharpen your aim: +20% Crit Chance and +10% attack for 30 seconds.",
+        desc: "Sharpen your aim: {buff} for {secs} seconds.",
         effect: SkillEffect::Buff { mods: StatMods { crit: 20.0, atk_pct: 0.1, ..z() }, secs: 30.0 },
         fx: SkillFx::Nature,
     },
@@ -369,9 +549,9 @@ pub const SKILLS: &[SkillDef] = &[
         level: 10,
         mp: 10.0,
         cooldown: 2.5,
-        desc: "Call lightning down from the sky onto up to 4 foes in front of you. Each bolt bursts on impact.",
+        desc: "Call lightning down from the sky onto up to 4 foes in front of you, level with where you stand. Each bolt bursts on impact.",
         // Lightning: vy = fall speed, spread = burst radius (see sim_combat)
-        effect: shot(HeavyNeutral, 22.0, pr(0.0, 2400.0, 26.0, 70.0, 0.6, true, 1, 70.0, 0.0, ProjStyle::Lightning), (220.0, -260.0)),
+        effect: shot(HeavyNeutral, 22.0, pr(0.0, 2400.0, 26.0, 70.0, 0.6, false, 1, 70.0, 0.0, ProjStyle::Lightning), (220.0, -260.0)),
         fx: SkillFx::Arcane,
     },
     SkillDef {
@@ -394,7 +574,7 @@ pub const SKILLS: &[SkillDef] = &[
         level: 15,
         mp: 20.0,
         cooldown: 45.0,
-        desc: "A shimmering barrier: +60% M.DEF and +30% P.DEF for 25 seconds.",
+        desc: "A shimmering barrier: {buff} for {secs} seconds.",
         effect: SkillEffect::Buff { mods: StatMods { mdef_pct: 0.6, pdef_pct: 0.3, ..z() }, secs: 25.0 },
         fx: SkillFx::Arcane,
     },
@@ -406,9 +586,9 @@ pub const SKILLS: &[SkillDef] = &[
         level: 20,
         mp: 32.0,
         cooldown: 12.0,
-        desc: "Call down a blazing meteor onto the nearest foe in front of you. It explodes, hitting everything nearby.",
+        desc: "Call down a blazing meteor onto the nearest foe in front of you, level with where you stand. It explodes, hitting everything nearby.",
         // Meteor: vx = fall speed, spread = blast radius (see sim_combat)
-        effect: shot(HeavyNeutral, 62.0, pr(1050.0, 0.0, 56.0, 56.0, 1.4, true, 1, 170.0, 0.0, ProjStyle::Meteor), (520.0, -560.0)),
+        effect: shot(HeavyNeutral, 62.0, pr(1050.0, 0.0, 56.0, 56.0, 1.4, false, 1, 170.0, 0.0, ProjStyle::Meteor), (520.0, -560.0)),
         fx: SkillFx::Arcane,
     },
 
@@ -433,7 +613,7 @@ pub const SKILLS: &[SkillDef] = &[
         level: 12,
         mp: 18.0,
         cooldown: 40.0,
-        desc: "Showboat: +15% move speed and +8% crit chance for 30 seconds.",
+        desc: "Showboat: {buff} for {secs} seconds.",
         effect: SkillEffect::Buff { mods: StatMods { speed_pct: 0.15, crit: 8.0, ..z() }, secs: 30.0 },
         fx: SkillFx::Wind,
     },
@@ -457,8 +637,8 @@ pub const SKILLS: &[SkillDef] = &[
         level: 20,
         mp: 30.0,
         cooldown: 12.0,
-        desc: "Take a breath and fire one perfect shot: huge damage and +40% crit chance.",
-        effect: SkillEffect::Strike { anim: HeavySide, damage: 70.0, hits: 1, reach: 1.0, both_sides: false, lunge: None, kb: Some((520.0, -260.0)), crit_bonus: 40.0, invuln: false, proj: Some(pr(1800.0, 0.0, 22.0, 7.0, 0.8, true, 1, 0.0, 0.0, ProjStyle::Bullet)) },
+        desc: "Stand still, take a breath and fire one perfect shot: huge damage and +40% crit chance.",
+        effect: SkillEffect::Strike { anim: HeavySide, damage: 70.0, hits: 1, reach: 1.0, both_sides: false, lunge: None, kb: Some((520.0, -260.0)), crit_bonus: 40.0, invuln: false, proj: Some(pr(1800.0, 0.0, 22.0, 7.0, 0.8, false, 1, 0.0, 0.0, ProjStyle::Bullet)) },
         fx: SkillFx::Impact,
     },
     // ---------------------------------------------------------------- advanced classes (0.15.0)
@@ -482,7 +662,7 @@ pub const SKILLS: &[SkillDef] = &[
         level: 40,
         mp: 30.0,
         cooldown: 50.0,
-        desc: "Lose yourself: +35% attack and +10% move speed, but -20% P.DEF, for 20 seconds.",
+        desc: "Lose yourself: {buff}, for {secs} seconds.",
         effect: SkillEffect::Buff { mods: StatMods { atk_pct: 0.35, speed_pct: 0.1, pdef_pct: -0.2, ..z() }, secs: 20.0 },
         fx: SkillFx::Impact,
     },
@@ -494,7 +674,7 @@ pub const SKILLS: &[SkillDef] = &[
         level: 30,
         mp: 35.0,
         cooldown: 45.0,
-        desc: "Raise your greatshield and bless everyone nearby: heals you and your party 35% and gives +25% P.DEF and M.DEF for 15 seconds.",
+        desc: "Raise your greatshield and bless everyone nearby: heals you and your party {heal}% and gives {buff} for {secs} seconds.",
         effect: SkillEffect::Party { mods: StatMods { pdef_pct: 0.25, mdef_pct: 0.25, ..z() }, secs: 15.0, hp: 0.35 },
         fx: SkillFx::Holy,
     },
@@ -542,7 +722,7 @@ pub const SKILLS: &[SkillDef] = &[
         level: 30,
         mp: 35.0,
         cooldown: 50.0,
-        desc: "Plant your war banner: you and your party nearby get +20% attack and +10% P.DEF for 25 seconds.",
+        desc: "Plant your war banner: you and your party nearby get {buff} for {secs} seconds.",
         effect: SkillEffect::Party { mods: StatMods { atk_pct: 0.2, pdef_pct: 0.1, ..z() }, secs: 25.0, hp: 0.0 },
         fx: SkillFx::Steel,
     },
@@ -638,7 +818,7 @@ pub const SKILLS: &[SkillDef] = &[
         level: 30,
         mp: 30.0,
         cooldown: 30.0,
-        desc: "Call a spirit hawk for 25 seconds. It dives at monsters near you.",
+        desc: "Call a spirit hawk for {secs} seconds. It dives at monsters near you.",
         effect: SkillEffect::Summon { kind: SummonKind::Hawk, secs: 25.0, damage: 40.0, period: 1.2 },
         fx: SkillFx::Nature,
     },
@@ -662,7 +842,7 @@ pub const SKILLS: &[SkillDef] = &[
         level: 30,
         mp: 40.0,
         cooldown: 40.0,
-        desc: "Call down starlight: heals you and your party nearby 40% and gives +15% attack for 20 seconds.",
+        desc: "Call down starlight: heals you and your party nearby {heal}% and gives {buff} for {secs} seconds.",
         effect: SkillEffect::Party { mods: StatMods { atk_pct: 0.15, ..z() }, secs: 20.0, hp: 0.4 },
         fx: SkillFx::Holy,
     },
@@ -674,7 +854,7 @@ pub const SKILLS: &[SkillDef] = &[
         level: 40,
         mp: 36.0,
         cooldown: 10.0,
-        desc: "Hurl three cosmic orbs that drift forward, burning through everything.",
+        desc: "Hurl three cosmic orbs that drift forward, burning through everything. Pierces.",
         effect: SkillEffect::Strike { anim: HeavyNeutral, damage: 40.0, hits: 1, reach: 1.0, both_sides: false, lunge: None, kb: Some((320.0, -380.0)), crit_bonus: 0.0, invuln: false, proj: Some(pr(420.0, 0.0, 50.0, 50.0, 1.6, true, 3, 240.0, 0.0, ProjStyle::Orb)) },
         fx: SkillFx::Arcane,
     },
@@ -698,7 +878,7 @@ pub const SKILLS: &[SkillDef] = &[
         level: 40,
         mp: 30.0,
         cooldown: 35.0,
-        desc: "Roll the dice for one of four big buffs (30 seconds): attack, crits, speed or a fortress of defence.",
+        desc: "Roll the dice for one of four big buffs ({secs} seconds): attack, crits, speed or a fortress of defence.",
         effect: SkillEffect::Gamble,
         fx: SkillFx::Arcane,
     },
@@ -710,7 +890,7 @@ pub const SKILLS: &[SkillDef] = &[
         level: 30,
         mp: 30.0,
         cooldown: 20.0,
-        desc: "Deploy a turret for 20 seconds that shoots the nearest monster.",
+        desc: "Deploy a turret for {secs} seconds that shoots the nearest monster.",
         effect: SkillEffect::Summon { kind: SummonKind::Turret, secs: 20.0, damage: 22.0, period: 0.7 },
         fx: SkillFx::Steel,
     },
@@ -722,7 +902,7 @@ pub const SKILLS: &[SkillDef] = &[
         level: 40,
         mp: 36.0,
         cooldown: 35.0,
-        desc: "Deploy a repair turret for 18 seconds: every 2 seconds it heals you and your party nearby 6% HP.",
+        desc: "Deploy a repair turret for {secs} seconds: every 2 seconds it heals you and your party nearby {heal}% HP.",
         effect: SkillEffect::Summon { kind: SummonKind::Mender, secs: 18.0, damage: 0.06, period: 2.0 },
         fx: SkillFx::Holy,
     },
@@ -734,7 +914,7 @@ pub const SKILLS: &[SkillDef] = &[
         level: 30,
         mp: 26.0,
         cooldown: 9.0,
-        desc: "A charged rifle shot with +50% crit chance. Pierces.",
+        desc: "Drop to one knee for a charged rifle shot with +50% crit chance. Pierces.",
         effect: SkillEffect::Strike { anim: HeavySide, damage: 110.0, hits: 1, reach: 1.0, both_sides: false, lunge: None, kb: Some((520.0, -240.0)), crit_bonus: 50.0, invuln: false, proj: Some(pr(2400.0, 0.0, 20.0, 6.0, 0.9, true, 1, 0.0, 0.0, ProjStyle::Bullet)) },
         fx: SkillFx::Impact,
     },
@@ -777,14 +957,15 @@ pub fn knows_job(class: ClassId, job: Option<Job>, level: u32, s: &SkillDef) -> 
     (s.class == ClassId::Novice || s.class == class) && level >= s.level && (s.job.is_none() || s.job == job)
 }
 
-/// The attack a Strike skill performs for this class.
+/// The attack a Strike skill performs for this class, at level 1.
 pub fn skill_attack(class: ClassId, s: &SkillDef) -> Option<AttackDef> {
-    skill_attack_job(class, None, s)
+    skill_attack_job(class, None, s, 1)
 }
 
-/// The attack a Strike skill performs for this class and advanced class.
-pub fn skill_attack_job(class: ClassId, job: Option<Job>, s: &SkillDef) -> Option<AttackDef> {
-    let SkillEffect::Strike { anim, damage, hits, reach, both_sides, lunge, kb, invuln, proj, .. } = s.effect else {
+/// The attack a Strike skill performs for this class and advanced class, at
+/// this ability level.
+pub fn skill_attack_job(class: ClassId, job: Option<Job>, s: &SkillDef, level: u32) -> Option<AttackDef> {
+    let SkillEffect::Strike { anim, damage, hits, reach, both_sides, lunge, kb, invuln, proj, .. } = s.effect_at(level) else {
         return None;
     };
     let mut d = classes::attack_def(class, anim);
@@ -819,10 +1000,14 @@ pub fn skill_attack_job(class: ClassId, job: Option<Job>, s: &SkillDef) -> Optio
         d.lunge = Some((x * crate::physics::PACE_H, y * crate::physics::PACE_V));
     }
     if let Some((x, y)) = kb {
-        d.kbx = x * crate::physics::PACE_H;
-        d.kby = y * crate::physics::PACE_V;
+        use crate::physics::{soften, PACE_H, PACE_V, SKILL_KNOCK_SIDE, SKILL_KNOCK_UP};
+        (d.kbx, d.kby) = soften((x * PACE_H, y * PACE_V), SKILL_KNOCK_SIDE, SKILL_KNOCK_UP);
     }
     d.invuln = invuln;
+    d.rooted = ROOTED.contains(&s.id);
+    if d.rooted {
+        d.lunge = None;
+    }
     let hits = hits.max(1) as f32;
     d.active = d.active.max(0.07 * hits);
     if let Some(p) = proj {
@@ -895,7 +1080,7 @@ mod tests {
             assert_eq!(own.len(), 2, "{:?} has 2 active abilities", j);
             assert!(own.iter().all(|s| s.class == j.base() && s.level >= crate::jobs::JOB_LEVEL));
             for s in &own {
-                if let Some(d) = skill_attack_job(j.base(), Some(j), s) {
+                if let Some(d) = skill_attack_job(j.base(), Some(j), s, 1) {
                     assert!(d.damage > 0.0 || d.projectile.is_some(), "{} does nothing", s.id);
                     assert!(d.total() < 2.2, "{} too long", s.id);
                 }
@@ -906,6 +1091,54 @@ mod tests {
         for (i, a) in SKILLS.iter().enumerate() {
             for b in &SKILLS[i + 1..] {
                 assert_ne!(a.id, b.id);
+            }
+        }
+    }
+
+    #[test]
+    fn levels_make_every_ability_better() {
+        for s in SKILLS {
+            assert_eq!(s.effect_at(1), s.effect, "{}: level 1 is the listed ability", s.id);
+            for lv in 1..MAX_SKILL_LEVEL {
+                let (a, b) = (s.effect_at(lv), s.effect_at(lv + 1));
+                assert!(a != b || s.effect == SkillEffect::Gamble, "{} gains nothing at level {}", s.id, lv + 1);
+                assert!(s.cooldown_at(lv + 1) <= s.cooldown_at(lv));
+                assert!(!s.next_text(lv).is_empty());
+                assert!(!s.text(lv).contains(['{', '}']), "{}: {}", s.id, s.text(lv));
+            }
+            assert!(level_needed(s, MAX_SKILL_LEVEL) <= crate::classes::LEVEL_CAP, "{} can be maxed", s.id);
+            assert_eq!(highest_level(s, level_needed(s, 4)), 4);
+        }
+        let cry = skill("war_cry").unwrap();
+        assert_eq!(cry.text(1), "A rallying roar: +20% attack and +10% P.DEF for 30 seconds.");
+        assert_eq!(cry.text(6), "A rallying roar: +24% attack and +12% P.DEF for 35 seconds.");
+        // a drawback stays as it is
+        let SkillEffect::Buff { mods, .. } = skill("blood_frenzy").unwrap().effect_at(10) else { panic!() };
+        assert!(mods.atk_pct > 0.35 && mods.pdef_pct == -0.2);
+        assert!((damage_mult(10) - 1.45).abs() < 1e-4);
+        assert_eq!(points_left(20, &[("power_strike".into(), 5)]), 15);
+        assert_eq!(points_left(2, &[("power_strike".into(), 5)]), 0);
+    }
+
+    /// Nothing passes through monsters unless its description says it pierces.
+    #[test]
+    fn only_abilities_that_say_so_pierce() {
+        for s in SKILLS {
+            if let SkillEffect::Strike { proj: Some(p), .. } = s.effect {
+                // traps wait on the ground for "any monster that walks over them"
+                if p.style != ProjStyle::Caltrop {
+                    assert_eq!(p.pierce, s.desc.to_lowercase().contains("pierce"), "{}", s.id);
+                }
+            }
+        }
+        for &c in crate::classes::EVERY_CLASS {
+            for job in std::iter::once(None).chain(crate::jobs::ALL_JOBS.iter().filter(|j| j.base() == c).map(|j| Some(*j))) {
+                for k in crate::classes::ALL_ATTACK_KINDS {
+                    let d = crate::classes::attack_for(c, job, k);
+                    if let Some(p) = d.projectile {
+                        assert_eq!(p.pierce, d.name.contains("Piercing"), "{:?} {:?} {}", c, job, d.name);
+                    }
+                }
             }
         }
     }
