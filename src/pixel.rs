@@ -42,6 +42,26 @@ impl Canvas {
         Canvas { w, h, px: vec![CLEAR; (w * h) as usize] }
     }
 
+    /// Twice as big, with diagonal steps smoothed into finer steps.
+    pub fn scale2x(&self) -> Canvas {
+        let mut out = Canvas::new(self.w * 2, self.h * 2);
+        for y in 0..self.h {
+            for x in 0..self.w {
+                let p = self.get(x, y);
+                let (up, down, left, right) = (self.get(x, y - 1), self.get(x, y + 1), self.get(x - 1, y), self.get(x + 1, y));
+                let corners = if up != down && left != right {
+                    [if left == up { left } else { p }, if up == right { right } else { p }, if left == down { left } else { p }, if down == right { right } else { p }]
+                } else {
+                    [p; 4]
+                };
+                for (i, c) in corners.into_iter().enumerate() {
+                    let (ox, oy) = (x * 2 + i as i32 % 2, y * 2 + i as i32 / 2);
+                    out.px[(oy * out.w + ox) as usize] = c;
+                }
+            }
+        }
+        out
+    }
     #[inline]
     pub fn get(&self, x: i32, y: i32) -> Px {
         if x < 0 || y < 0 || x >= self.w || y >= self.h {

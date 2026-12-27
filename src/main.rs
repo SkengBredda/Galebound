@@ -10,12 +10,14 @@ mod art;
 mod art2;
 mod charsprite;
 mod display;
+mod flourish;
 mod font;
 mod gfx;
 mod hud;
 mod keys;
 mod lootart;
 mod minimap;
+mod moves;
 mod online;
 mod pad;
 mod petart;
@@ -43,7 +45,7 @@ use macroquad::prelude::{get_time, is_quit_requested, next_frame, prevent_quit, 
 use screens::{create::CreateScreen, login::LoginScreen, play::PlayScreen, select::SelectScreen};
 
 pub const GAME_TITLE: &str = "Galebound Online";
-pub const VERSION: &str = "0.15.1";
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// How long to wait for the server to answer a menu action.
 pub const REPLY_WAIT: Duration = Duration::from_secs(8);

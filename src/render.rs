@@ -4,7 +4,7 @@
 use galebound_core::save::FxCat;
 use crate::art;
 use crate::charsprite::{self, Anim};
-use crate::gfx::{self, alpha, mix, rgb, rgba, shade};
+use crate::gfx::{self, alpha, rgb, rgba, shade};
 use crate::sprites;
 use galebound_core::appearance::Appearance;
 use galebound_core::classes::ProjStyle;
@@ -703,47 +703,43 @@ pub fn char_ui(look: &Appearance, weapon: Option<galebound_core::classes::Weapon
 }
 
 /// Animation + frame for the player from simulation state.
-pub fn player_anim(p: &Player) -> (Anim, u8) {
+pub fn player_anim(p: &Player, job: Option<galebound_core::jobs::Job>) -> (Anim, u8) {
     match p.state {
         PState::Dead => (Anim::Dead, 0),
-        PState::Dodge => (Anim::Dodge, if p.state_t < 0.12 { 0 } else { 1 }),
+        PState::Dodge => (Anim::Dodge, ((p.state_t / galebound_core::sim::DODGE_TIME * 4.0) as u8).min(3)),
         PState::Hitstun => (Anim::Hurt, 0),
         PState::Climb => (Anim::Climb, ((p.climb_t * 6.0) as u8) % 4),
         PState::Attack => {
             let a = p.attack.as_ref().unwrap();
-            let m = charsprite::motion_for(p.class, a.kind);
+            let m = a.skill.and_then(|s| crate::moves::skill_motion(s.id)).unwrap_or_else(|| crate::moves::motion_for(p.class, job, a.kind));
             let d = &a.def;
             let (phase, prog) = match a.phase() {
                 AttackPhase::Startup => (AttackPhase::Startup, a.t / d.startup.max(1e-3)),
                 AttackPhase::Active => (AttackPhase::Active, (a.t - d.startup) / d.active.max(1e-3)),
                 AttackPhase::Recovery => (AttackPhase::Recovery, (a.t - d.startup - d.active) / d.recovery.max(1e-3)),
             };
-            // Hundred Fists and other rapid multi-hit jabs: a new punch on
-            // every hit, alternating front and back fist.
-            let hits = match a.skill.map(|s| &s.effect) {
-                Some(galebound_core::skills::SkillEffect::Strike { hits, .. }) => *hits,
-                _ => 1,
-            };
-            if hits > 1 && m == charsprite::Motion::Jab {
-                let frame = match phase {
-                    AttackPhase::Startup => 0,
-                    AttackPhase::Recovery => 3,
-                    AttackPhase::Active => {
-                        let per = prog.clamp(0.0, 0.999) * hits as f32;
-                        let n = per as u32;
-                        if per.fract() < 0.6 { 1 + (n % 2) as u8 } else { 0 }
-                    }
-                };
-                return (Anim::Attack(charsprite::Motion::Flurry), frame);
+            // abilities that hit several times swing again on every hit
+            if let (AttackPhase::Active, Some(galebound_core::skills::SkillEffect::Strike { hits, .. })) = (phase, a.skill.map(|s| s.effect)) {
+                if hits > 1 {
+                    return (Anim::Attack(m), charsprite::multi_hit_frame(prog, hits));
+                }
             }
             (Anim::Attack(m), charsprite::attack_frame(phase, prog))
         }
         PState::Normal => {
+            // a buff, heal or summon being cast
+            if let Some((m, t)) = p.cast.and_then(|(s, t)| crate::moves::skill_motion(s.id).map(|m| (m, t))) {
+                return (Anim::Attack(m), charsprite::attack_frame_at(t / galebound_core::sim::CAST_TIME));
+            }
             if !p.body.on_ground {
-                if p.body.vel.y < 0.0 {
-                    (Anim::JumpUp, if p.body.vel.y < -500.0 { 0 } else { 1 })
+                let vy = p.body.vel.y;
+                const FLIP: f32 = 0.42;
+                if p.air_jump_t < FLIP {
+                    (Anim::AirJump, ((p.air_jump_t / FLIP * 8.0) as u8).min(7))
+                } else if vy < 0.0 {
+                    (Anim::JumpUp, if vy < -480.0 { 0 } else if vy < -320.0 { 1 } else if vy < -160.0 { 2 } else { 3 })
                 } else {
-                    (Anim::Fall, if p.body.vel.y < 400.0 { 0 } else { 1 })
+                    (Anim::Fall, if vy < 90.0 { 0 } else if vy < 240.0 { 1 } else if vy < 420.0 { 2 } else { 3 })
                 }
             } else if p.body.vel.x.abs() > 40.0 {
                 (Anim::Run, charsprite::frame_for_loop(Anim::Run, p.anim_t))
@@ -776,7 +772,7 @@ pub fn player(sim: &Sim, cam: &Camera, look: &Appearance) {
     let flick = p.invuln > 0.0 && p.state != PState::Dodge && ((sim.time * 20.0) as i32 % 2 == 0);
     let a = if flick { 0.35 } else { 1.0 };
     let f = p.body.feet();
-    let (anim, frame) = player_anim(p);
+    let (anim, frame) = player_anim(p, sim.save.job);
     // Weapons are stowed while climbing.
     let weapon = if p.state == PState::Climb { None } else { sim.save.inventory.equipped(galebound_core::items::EquipSlot::Weapon).and_then(|d| galebound_core::items::weapon_art(d.id)) };
     let tex = sprites::character(look, weapon, anim, frame);
@@ -1203,85 +1199,49 @@ pub fn hitboxes(sim: &Sim, cam: &Camera) {
 }
 
 /// The sweep of melee attacks and abilities (yours and other players').
+/// Attack effects: each class has its own (see flourish.rs), stretched over
+/// the attack's real hitbox.
 pub fn swings(sim: &Sim, cam: &Camera) {
-    use galebound_core::classes::AttackKind as K;
+    use crate::flourish::{self, Shape};
+    use galebound_core::sim::SwingWhat;
     gfx::set_cam(cam.x, cam.y);
     for s in &sim.swings {
         let cat = if s.fx.is_some() { FxCat::Skill } else { FxCat::Weapon };
         if !sim.settings.fx_shown(cat, s.owner.is_none()) {
             continue;
         }
-        let k = (s.t / s.dur).clamp(0.0, 1.0);
-        let fade = (1.0 - k).powf(0.7);
-        let col = match s.fx {
-            Some(fx) => px_color(crate::icons::fx_color(fx)),
-            None if s.heavy => rgb(255, 232, 170),
-            None => rgb(240, 246, 255),
-        };
-        let core = mix(col, rgb(255, 255, 255), 0.55);
+        let k = (s.t / s.dur).clamp(0.0, 0.999);
+        // an ability that hits several times strikes afresh each time
+        let beat = k * s.hits.max(1) as f32;
+        let frame = (beat.fract() * flourish::FRAMES as f32) as u8;
+        let every_other = beat as u32 % 2 == 1;
         // centred on the real hitbox (see `attack_hitbox` in core/src/sim.rs)
         let cx = s.pos.x + if s.both { s.hx * s.facing } else { (s.hx + s.hw * 0.25) * s.facing };
         let cy = s.pos.y + s.hy;
-        let (rx, ry) = (s.hw * 0.5, s.hh * 0.5);
-        if s.both && s.hits > 1 {
-            // a whirlwind: a soft funnel, then stacked spinning rings
-            for i in 0..6 {
-                let f = i as f32 / 5.0;
-                gfx::ellipse(cx, cy + ry * 0.9 - f * ry * 1.9, rx * (0.45 + f * 0.6), ry * 0.22, 0.0, alpha(col, 0.13 * fade));
-            }
-            let spin = s.t * 22.0;
-            for i in 0..5 {
-                let f = i as f32 / 4.0;
-                let y = cy + ry * 0.9 - f * ry * 1.9;
-                let r = rx * (0.45 + f * 0.6);
-                let a = fade * (0.95 - f * 0.3);
-                for j in 0..10 {
-                    let t0 = spin + j as f32 * 0.6 + f * 2.0;
-                    let t1 = t0 + 0.42;
-                    let (x0, y0) = (cx + t0.cos() * r, y + t0.sin() * r * 0.22);
-                    let (x1, y1) = (cx + t1.cos() * r, y + t1.sin() * r * 0.22);
-                    let front = t0.sin() > 0.0;
-                    gfx::line(x0, y0, x1, y1, u(if front { 3.0 } else { 1.5 }), alpha(if front { core } else { col }, a * if front { 1.0 } else { 0.55 }));
-                }
-            }
-            gfx::ellipse(cx, cy + ry * 0.95, rx * 0.8, u(4.0), 0.0, alpha(col, 0.25 * fade));
-            continue;
-        }
-        if s.both {
-            // a burst all around: an expanding ring
-            let r = 0.55 + k * 0.6;
-            gfx::ellipse(cx, cy, rx * r, ry * r, 0.0, alpha(col, 0.18 * fade));
-            for j in 0..28 {
-                let t0 = j as f32 / 28.0 * std::f32::consts::TAU;
-                let t1 = t0 + 0.18;
-                gfx::line(cx + t0.cos() * rx * r, cy + t0.sin() * ry * r, cx + t1.cos() * rx * r, cy + t1.sin() * ry * r, u(2.0), alpha(core, fade));
-            }
-            continue;
-        }
-        // a crescent sweeping through the hitbox, in the attack's direction
-        let (a0, a1) = match s.kind {
-            K::LightDown | K::HeavyDown | K::AirDown | K::AirHeavyDown => (-0.4, 1.9),
-            K::AirNeutral | K::AirHeavyNeutral => (-2.4, 0.4),
-            K::LightNeutral | K::HeavyNeutral => (-1.7, 0.9),
-            _ => (-1.25, 1.25),
+        let mut shape = match s.what {
+            SwingWhat::Cast => Shape::Cast,
+            SwingWhat::Shot => Shape::Shot,
+            SwingWhat::Blow if s.both => Shape::Around,
+            SwingWhat::Blow => flourish::shape_of(s.kind),
         };
-        let reveal = (k * 2.2).min(1.0);
-        let n = 14;
-        let (ox, oy) = (cx - s.hx * s.facing * 0.35, cy);
-        for j in 0..n {
-            let f0 = j as f32 / n as f32;
-            if f0 > reveal {
-                break;
-            }
-            let f1 = (j + 1) as f32 / n as f32;
-            let (t0, t1) = (a0 + (a1 - a0) * f0, a0 + (a1 - a0) * f1);
-            let thick = (f0 * std::f32::consts::PI).sin() * if s.heavy { 6.0 } else { 4.0 } + 1.0;
-            for (rr, w, c, a) in [(1.0, thick + 2.0, col, 0.45), (0.94, thick, core, 0.9)] {
-                let p0 = (ox + t0.cos() * rx * rr * s.facing, oy + t0.sin() * ry * rr);
-                let p1 = (ox + t1.cos() * rx * rr * s.facing, oy + t1.sin() * ry * rr);
-                gfx::line(p0.0, p0.1, p1.0, p1.1, u(w * 0.5), alpha(c, a * fade));
-            }
+        // ...alternating the way it swings
+        if every_other {
+            shape = match shape {
+                Shape::Down | Shape::Ahead => Shape::Up,
+                Shape::Up => Shape::Down,
+                other => other,
+            };
         }
+        // whole steps of 8 pixels, so a few sizes cover every attack
+        let side = |v: f32| ((v / u(1.0) / 8.0).round() * 8.0).clamp(24.0, 200.0);
+        let (w, h) = (side(s.hw), side(s.hh));
+        let (look, pal) = flourish::style(s.class, s.job);
+        let tint = s.fx.map(crate::icons::fx_color);
+        let key = format!("fx{:?}{:?}{}x{}f{}{}{:?}", look, shape, w, h, frame, s.heavy as u8, s.fx);
+        let t = sprites::get(&key, || flourish::paint(look, &pal, shape, w, h, frame, s.heavy, tint));
+        let flip = (s.facing < 0.0) != (every_other && s.both);
+        let (tw, th) = (u(t.width()), u(t.height()));
+        gfx::tex(&t, cx - tw * 0.5, cy - th * 0.5, 1.0, flip, Color::new(1.0, 1.0, 1.0, 0.94));
     }
 }
 

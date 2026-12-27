@@ -265,7 +265,7 @@ impl PlayScreen {
         if self.pos_t <= 0.0 {
             self.pos_t = 1.0 / POS_HZ;
             let p = &self.sim.player;
-            let (anim, frame) = render::player_anim(p);
+            let (anim, frame) = render::player_anim(p, self.sim.save.job);
             let f = p.body.feet();
             let mut pos = PlayerPos {
                 id: self.sim.my_id,

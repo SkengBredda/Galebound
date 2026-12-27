@@ -23,7 +23,7 @@ pub const PLAYER_H: f32 = 64.0;
 const COYOTE: f32 = 0.09;
 const JUMP_BUFFER: f32 = 0.12;
 const ATTACK_BUFFER: f32 = 0.14;
-const DODGE_TIME: f32 = 0.34;
+pub const DODGE_TIME: f32 = 0.34;
 /// Invincible for the whole dodge and a little after it.
 const DODGE_IFRAMES: f32 = 0.42;
 const DODGE_COOLDOWN: f32 = 0.6;
@@ -182,7 +182,15 @@ pub struct Player {
     pub buffs: Vec<Buff>,
     /// Remaining cooldown per ability id.
     pub cooldowns: Vec<(&'static str, f32)>,
+    /// Seconds since the last mid-air jump (drives its flip).
+    pub air_jump_t: f32,
+    /// A buff, heal or other ability that doesn't swing anything, and the
+    /// seconds since it was used. Only for show: you can move and act freely.
+    pub cast: Option<(&'static SkillDef, f32)>,
 }
+
+/// How long the casting pose of a buff or heal is shown.
+pub const CAST_TIME: f32 = 0.6;
 
 /// A temporary stat boost from an ability or a tonic.
 #[derive(Clone, Debug)]
@@ -328,6 +336,21 @@ pub struct Swing {
     /// Number of waves (multi-hit abilities spin).
     pub hits: u8,
     pub kind: AttackKind,
+    /// Whose move it is, for the effect's look.
+    pub class: ClassId,
+    pub job: Option<Job>,
+    pub what: SwingWhat,
+}
+
+/// What a [`Swing`] shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SwingWhat {
+    /// A strike, filling its hitbox.
+    Blow,
+    /// Something fired: a flash at the muzzle.
+    Shot,
+    /// A buff, heal or summon, around the body.
+    Cast,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -368,7 +391,14 @@ pub struct Projectile {
     pub range: f32,
     /// Explodes on impact, hitting everything within this radius (0 = no).
     pub blast: f32,
+    /// Bounces on to another monster this many more times (Ricochet).
+    pub bounces: u8,
 }
+
+/// How far a ricocheting bullet looks for its next target.
+const BOUNCE_RANGE: f32 = 460.0;
+/// How many times it bounces.
+const RICOCHET_BOUNCES: u8 = 4;
 
 /// How far a projectile of this style may fly before it fizzles out.
 /// Roughly a screen's width for the longest bows and bolts, less for thrown
@@ -396,6 +426,23 @@ pub fn max_range(style: ProjStyle, team: Team) -> f32 {
 }
 
 impl Projectile {
+    /// Ricochet: turn toward the nearest monster not hit yet. False if
+    /// there's nobody left in reach.
+    fn bounce_on(&mut self, enemies: &[Enemy]) -> bool {
+        let next = enemies
+            .iter()
+            .filter(|e| e.state != EState::Dying && !self.hit_ids.contains(&e.id))
+            .map(|e| e.body.center() - self.pos)
+            .filter(|d| d.len() < BOUNCE_RANGE)
+            .min_by(|a, b| a.len().total_cmp(&b.len()));
+        let Some(d) = next else { return false };
+        self.vel = d * (self.vel.len() / d.len().max(1.0));
+        self.gravity = 0.0;
+        self.bounces -= 1;
+        self.travelled = 0.0;
+        self.life = self.max_life;
+        true
+    }
     pub fn aabb(&self) -> Aabb {
         Aabb::new(self.pos.x - self.w * 0.5, self.pos.y - self.h * 0.5, self.w, self.h)
     }
@@ -685,6 +732,8 @@ impl Sim {
             climb_t: 0.0,
             buffs: Vec::new(),
             cooldowns: Vec::new(),
+            air_jump_t: 99.0,
+            cast: None,
         };
         let mut sim = Sim {
             save,
@@ -1159,6 +1208,8 @@ impl Sim {
         }
         self.pickup_cd = (self.pickup_cd - dt).max(0.0);
         let p = &mut self.player;
+        p.air_jump_t += dt;
+        p.cast = p.cast.map(|(s, t)| (s, t + dt)).filter(|c| c.1 < CAST_TIME && p.state == PState::Normal);
 
         let ax = input.axis_x();
         let down = input.held(Action::Down);
@@ -1272,6 +1323,7 @@ impl Sim {
                         self.particles.push(Particle { pos: f, vel: V2::new(60.0, -20.0), life: 0.3, max_life: 0.3, kind: FxKind::Dust, size: 4.0 });
                     } else if p.air_jumps_left > 0 {
                         p.air_jumps_left -= 1;
+                        p.air_jump_t = 0.0;
                         p.body.vel.y = -p.info.jump_speed * physics::PLAYER_JUMP * 0.92;
                         p.jump_buffer = 0.0;
                         let f = p.body.feet();
@@ -1506,7 +1558,7 @@ impl Sim {
             let skill = a.skill;
             let mult = p.info.power * p.stats.attack_mult(p.info.magic);
             let job = self.save.job;
-            self.attack_effects(None, Team::Player, &def, kind, skill, center, facing, mult, magic, class, job);
+            self.attack_effects(None, Team::Player, &def, kind, skill, center, facing, mult, magic, class, job, 0);
             if self.online {
                 self.outbox.push(ClientMsg::Act(net::ActNet {
                     id: 0,
@@ -1522,6 +1574,7 @@ impl Sim {
             }
         }
         // Multi-hit abilities: each wave can hit the same enemies again.
+        let mut fire_again = None;
         {
             let a = self.player.attack.as_mut().unwrap();
             if let Some(SkillEffect::Strike { hits, .. }) = a.skill.map(|s| s.effect) {
@@ -1530,9 +1583,18 @@ impl Sim {
                     if wave != a.wave {
                         a.wave = wave;
                         a.hit_ids.clear();
+                        fire_again = def.projectile.is_some().then_some((a.skill, wave));
                     }
                 }
             }
+        }
+        // ...and the ones that shoot fire once per wave
+        if let Some((skill, wave)) = fire_again {
+            let p = &self.player;
+            let (center, facing, magic, class) = (p.body.center(), p.facing, p.info.magic, p.class);
+            let mult = p.info.power * p.stats.attack_mult(p.info.magic);
+            let job = self.save.job;
+            self.attack_effects(None, Team::Player, &def, kind, skill, center, facing, mult, magic, class, job, wave);
         }
         // Active hitbox
         let p = &self.player;
@@ -1590,7 +1652,7 @@ impl Sim {
     /// visible swing and any projectiles. `team` is Player for your own
     /// attacks (they hit monsters) and Ally for other players' (just shown).
     #[allow(clippy::too_many_arguments)]
-    fn attack_effects(&mut self, owner: Option<u32>, team: Team, def: &AttackDef, kind: AttackKind, skill: Option<&'static SkillDef>, c: V2, facing: f32, mult: f32, magic: bool, class: ClassId, job: Option<Job>) {
+    fn attack_effects(&mut self, owner: Option<u32>, team: Team, def: &AttackDef, kind: AttackKind, skill: Option<&'static SkillDef>, c: V2, facing: f32, mult: f32, magic: bool, class: ClassId, job: Option<Job>, wave: u8) {
         let (fx, hits) = match skill.map(|s| (s.fx, s.effect)) {
             Some((fx, SkillEffect::Strike { hits, .. })) => (Some(fx), hits),
             _ => (None, 1),
@@ -1611,9 +1673,33 @@ impl Sim {
                 heavy: kind.is_heavy() || skill.is_some(),
                 hits,
                 kind,
+                class,
+                job,
+                what: SwingWhat::Blow,
             });
         }
         let Some(pd) = def.projectile else { return };
+        if wave == 0 {
+            self.swings.push(Swing {
+                owner,
+                pos: c,
+                facing,
+                hx: 40.0,
+                hy: -4.0,
+                hw: 48.0,
+                hh: 48.0,
+                both: true,
+                t: 0.0,
+                dur: 0.24 + def.active * if hits > 1 { 1.0 } else { 0.0 },
+                fx,
+                heavy: kind.is_heavy() || skill.is_some(),
+                hits,
+                kind,
+                class,
+                job,
+                what: SwingWhat::Shot,
+            });
+        }
         let (dmg, kbx, kby, hs, crit_bonus) = match skill.map(|s| s.effect) {
             Some(SkillEffect::Strike { damage, crit_bonus, .. }) => (damage, def.kbx, def.kby, def.hitstun, crit_bonus),
             _ => {
@@ -1621,6 +1707,10 @@ impl Sim {
                 (d * jobs::projectile_mult(job), x, y, h, 0.0)
             }
         };
+        // Silver Volley: every bolt hits a fifth harder than the one before,
+        // and they jump up and down a touch so you can count them
+        let dmg = dmg * (1.0 + 0.2 * wave as f32);
+        let climb = [0.0, -34.0, 26.0, -18.0, 38.0][wave as usize % 5] * if hits > 1 { 1.0 } else { 0.0 };
         // the Gambler's Wild Card: anywhere from half to four times the damage
         let mut mult = mult;
         if team == Team::Player && skill.map(|s| s.id) == Some("wild_card") {
@@ -1654,7 +1744,7 @@ impl Sim {
                 pos: spawn,
                 vel: V2::new(
                     pd.vx * facing + if caltrop { off + (i as f32 - 1.0) * 120.0 * facing } else { 0.0 },
-                    pd.vy + if caltrop { 0.0 } else { off },
+                    pd.vy + if caltrop { 0.0 } else { off + climb },
                 ),
                 w: pd.w,
                 h: pd.h,
@@ -1674,6 +1764,7 @@ impl Sim {
                 travelled: 0.0,
                 blast,
                 range: max_range(pd.style, team),
+                bounces: if skill.map(|s| s.id) == Some("ricochet") { RICOCHET_BOUNCES } else { 0 },
             });
         }
         }
@@ -1683,6 +1774,29 @@ impl Sim {
             self.aim_projectile(&mut p, facing);
             self.projectiles[k] = p;
         }
+    }
+
+    /// The show around somebody using a buff, a heal or a summon.
+    fn cast_effect(&mut self, owner: Option<u32>, s: &'static SkillDef, pos: V2, class: ClassId, job: Option<Job>) {
+        self.swings.push(Swing {
+            owner,
+            pos,
+            facing: 1.0,
+            hx: 0.0,
+            hy: 0.0,
+            hw: 96.0,
+            hh: 88.0,
+            both: true,
+            t: 0.0,
+            dur: CAST_TIME,
+            fx: Some(s.fx),
+            heavy: true,
+            hits: 1,
+            kind: AttackKind::HeavyNeutral,
+            class,
+            job,
+            what: SwingWhat::Cast,
+        });
     }
 
     /// Another player attacked or used an ability: show it.
@@ -1695,6 +1809,7 @@ impl Sim {
         let show_fx = self.settings.fx_shown(crate::save::FxCat::Skill, false);
         if a.kind == net::ACT_SKILL {
             if let Some(s) = skill {
+                self.cast_effect(Some(a.id), s, c, class, job);
                 match s.effect {
                     // their turret / hawk appears for you to see too
                     SkillEffect::Summon { kind, secs, damage, period } => {
@@ -1734,7 +1849,14 @@ impl Sim {
             }
         }
         let magic = class.info().magic;
-        self.attack_effects(Some(a.id), Team::Ally, &def, kind, skill, c, facing, 0.0, magic, class, job);
+        self.attack_effects(Some(a.id), Team::Ally, &def, kind, skill, c, facing, 0.0, magic, class, job, 0);
+        // a burst: the later shots, strung out behind the first
+        if let (Some(SkillEffect::Strike { hits, .. }), Some(p)) = (skill.map(|s| s.effect), def.projectile) {
+            for wave in 1..hits {
+                let back = p.vx * def.active / hits as f32 * wave as f32 * 0.5;
+                self.attack_effects(Some(a.id), Team::Ally, &def, kind, skill, V2::new(c.x - facing * back.min(70.0 * wave as f32), c.y), facing, 0.0, magic, class, job, wave);
+            }
+        }
     }
 
     fn update_swings(&mut self, dt: f32) {
@@ -2209,6 +2331,10 @@ impl Sim {
         if busy {
             return false;
         }
+        if matches!(s.effect, SkillEffect::Summon { kind, .. } if kind != skills::SummonKind::Hawk) && !p.body.on_ground {
+            self.info_float("Stand on solid ground to build");
+            return false;
+        }
         let c = p.body.center();
         match s.effect {
             SkillEffect::Strike { anim, .. } => {
@@ -2243,12 +2369,19 @@ impl Sim {
         }
         if self.online && !matches!(s.effect, SkillEffect::Strike { .. }) {
             // attacks are announced when they swing; buffs and heals now
-            self.outbox.push(ClientMsg::Act(net::ActNet { id: 0, kind: net::ACT_SKILL, skill: s.id.to_string(), x: c.x, y: c.y, facing: 1 }));
+            self.outbox.push(ClientMsg::Act(net::ActNet { id: 0, kind: net::ACT_SKILL, skill: s.id.to_string(), x: c.x, y: c.y, facing: if self.player.facing < 0.0 { -1 } else { 1 } }));
         }
         let p = &mut self.player;
+        if !matches!(s.effect, SkillEffect::Strike { .. }) {
+            p.cast = Some((s, 0.0));
+            p.since_combat = 0.0;
+        }
         p.mp -= s.mp;
         p.cooldowns.retain(|c| c.0 != s.id);
         p.cooldowns.push((s.id, s.cooldown));
+        if !matches!(s.effect, SkillEffect::Strike { .. }) {
+            self.cast_effect(None, s, c, class, job);
+        }
         self.float(V2::new(c.x, c.y - 64.0), s.name.to_string(), FloatKind::Exp);
         true
     }
@@ -2831,6 +2964,7 @@ impl Sim {
                     magic: matches!(style, ProjStyle::Orb | ProjStyle::Star | ProjStyle::Bolt),
                     travelled: 0.0,
                     blast: 0.0,
+                    bounces: 0,
                 range: max_range(style, Team::Enemy),
                 });
             }
@@ -3769,6 +3903,7 @@ impl Sim {
                 magic: matches!(s.style, ProjStyle::Orb | ProjStyle::Star | ProjStyle::Bolt),
                 travelled: 0.0,
                 blast: 0.0,
+                bounces: 0,
                 range: max_range(s.style, Team::Enemy),
             });
         }
@@ -3900,6 +4035,9 @@ impl Sim {
                             p.hit_ids.push(e.id);
                             let dir = if p.vel.x.abs() > 1.0 { p.vel.x.signum() } else { (e.body.center().x - p.pos.x).signum() };
                             hits_enemy.push((ei, p.damage, V2::new(p.kb.x * dir, p.kb.y), p.hitstun, p.heavy, p.crit_bonus));
+                            if p.bounces > 0 && p.bounce_on(&self.enemies) {
+                                break;
+                            }
                             if !p.pierce {
                                 p.life = 0.0;
                                 break;
@@ -3907,7 +4045,16 @@ impl Sim {
                         }
                     }
                 }
-                Team::Ally => {}
+                Team::Ally => {
+                    // somebody else's trick shot: show it bouncing too
+                    let touched = self.enemies.iter().find(|e| p.bounces > 0 && e.state != EState::Dying && !p.hit_ids.contains(&e.id) && r.overlaps(&e.body.aabb()));
+                    if let Some(id) = touched.map(|e| e.id) {
+                        p.hit_ids.push(id);
+                        if !p.bounce_on(&self.enemies) {
+                            p.life = 0.0;
+                        }
+                    }
+                }
                 Team::Enemy => {
                     if !player_inv && hurt.is_none() && r.overlaps(&pr) {
                         hurt = Some((p.damage, p.pos.x - p.vel.x.signum() * 10.0, p.kb, p.magic));
@@ -4505,7 +4652,7 @@ mod tests {
                 fx: crate::save::FxCat::Weapon,
                 team: Team::Player, pos: V2::new(c.x, c.y - 200.0), vel: V2::new(900.0, 0.0), w: 10.0, h: 10.0, gravity: 0.0,
                 life: 30.0, max_life: 30.0, pierce: true, damage: 1.0, kb: V2::ZERO, hitstun: 0.0, style, hit_ids: vec![],
-                grounded: false, heavy: false, crit_bonus: 0.0, magic: false, travelled: 0.0, blast: 0.0,
+                grounded: false, heavy: false, crit_bonus: 0.0, magic: false, travelled: 0.0, bounces: 0, blast: 0.0,
                 range: max_range(style, Team::Player),
             });
             run(&mut s, 3.0, InputState::default());
@@ -5306,5 +5453,102 @@ mod tests {
         assert_eq!(s.map.key, "ironhold");
         assert_eq!(s.save.gold, 100 - WAYSTONE_COST);
         assert!(s.teleport("ironhold").is_err(), "already here");
+    }
+
+    /// Ability tests: a level 60 character of this advanced class on a flat
+    /// stretch, with training dummies at these distances.
+    fn job_sim(class: ClassId, job: Job, dummies: &[f32]) -> Sim {
+        let mut s = new_sim(class);
+        s.save.level = 60;
+        s.save.job = Some(job);
+        s.recompute_stats();
+        for _ in 0..110 {
+            s.tick(&press(&[], &[]));
+        }
+        s.enemies.clear();
+        s.player.mp = s.player.max_mp;
+        let f = s.player.body.feet();
+        for (i, d) in dummies.iter().enumerate() {
+            let mut e = Enemy::new(9000 + i as u32, EnemyKind::TrainingDummy, f.x + d, f.y, None, &mut s.rng);
+            e.hp = 1.0e9;
+            e.max_hp = 1.0e9;
+            s.enemies.push(e);
+        }
+        s
+    }
+
+    fn run_for(s: &mut Sim, secs: f32) {
+        for _ in 0..(secs * 120.0) as i32 {
+            s.tick(&press(&[], &[]));
+        }
+    }
+
+    /// Ricochet bounces back to a monster it has already flown past.
+    #[test]
+    fn ricochet_bounces_between_monsters() {
+        let mut s = job_sim(ClassId::Gunslinger, Job::Sniper, &[160.0, -140.0]);
+        s.player.facing = 1.0;
+        assert!(s.use_skill(skills::skill("ricochet").unwrap()));
+        let mut hit = [false; 2]; // training dummies wobble when they're hit
+        for _ in 0..180 {
+            s.tick(&press(&[], &[]));
+            for (h, e) in hit.iter_mut().zip(&s.enemies) {
+                *h |= e.wobble > 0.0;
+            }
+        }
+        assert_eq!(hit, [true, true], "both monsters are hit, the one behind too");
+    }
+
+    /// Silver Volley fires five bolts one after another, and none pierce.
+    #[test]
+    fn silver_volley_is_a_burst() {
+        let mut s = job_sim(ClassId::Windrunner, Job::WitchHunter, &[]);
+        assert!(s.use_skill(skills::skill("silver_volley").unwrap()));
+        let (mut most, mut fired) = (0, 0);
+        for _ in 0..140 {
+            let before = s.projectiles.len();
+            s.tick(&press(&[], &[]));
+            most = most.max(s.projectiles.len().saturating_sub(before));
+            fired += s.projectiles.len().saturating_sub(before);
+        }
+        assert_eq!((most, fired), (1, 5));
+        assert!(s.projectiles.iter().all(|p| !p.pierce));
+        assert!(!classes::attack_for(ClassId::Windrunner, Some(Job::WitchHunter), AttackKind::LightSide).projectile.unwrap().pierce);
+    }
+
+    /// Vantage Point carries the Sniper backward, safely.
+    #[test]
+    fn vantage_point_leaps_back() {
+        let mut s = job_sim(ClassId::Gunslinger, Job::Sniper, &[]);
+        s.player.facing = 1.0;
+        let x = s.player.body.center().x;
+        assert!(s.use_skill(skills::skill("suppressing_fire").unwrap()));
+        let mut safe = false;
+        for _ in 0..110 {
+            s.tick(&press(&[], &[]));
+            safe |= s.player.is_invulnerable() && !s.player.body.on_ground;
+        }
+        assert!(s.player.body.center().x < x - 60.0, "moved {}", s.player.body.center().x - x);
+        assert!(safe);
+    }
+
+    /// Turrets need solid ground; buffs and heals strike a pose but don't
+    /// stop you moving.
+    #[test]
+    fn turrets_need_ground_and_casting_is_only_for_show() {
+        let mut s = job_sim(ClassId::Gunslinger, Job::Engineer, &[]);
+        let turret = skills::skill("sentry_turret").unwrap();
+        s.tick(&press(&[Action::Jump], &[Action::Jump]));
+        run_for(&mut s, 0.1);
+        let mp = s.player.mp;
+        assert!(!s.player.body.on_ground);
+        assert!(!s.use_skill(turret), "no building in mid-air");
+        assert!(s.summons.is_empty() && s.player.mp >= mp && s.player.cooldown(turret.id) == 0.0);
+        run_for(&mut s, 1.5);
+        assert!(s.use_skill(turret));
+        assert_eq!(s.player.state, PState::Normal);
+        assert!(s.player.cast.is_some());
+        run_for(&mut s, 1.0);
+        assert!(s.player.cast.is_none());
     }
 }

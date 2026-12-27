@@ -165,10 +165,10 @@ impl Job {
                 base: ClassId::Windrunner,
                 weapon: Weapon::Crossbow,
                 weapon_name: "Repeating Crossbow",
-                blurb: "Silver bolts and hex traps. Built to bring down bosses and finish off the wounded.",
+                blurb: "Rapid silver bolts into one target, and hex traps for the rest. Built to bring down bosses and finish off the wounded.",
                 choice: "Become a Witch Hunter",
                 starter: "hunter_crossbow",
-                moves: mm(1.16, 1.0, 1.0, 1.3, None, true),
+                moves: mm(1.3, 1.0, 1.0, 1.3, None, false),
             },
             BeastMaster => JobInfo {
                 key: "beast_master",

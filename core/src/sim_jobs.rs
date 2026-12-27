@@ -476,6 +476,7 @@ impl Sim {
                                 magic: false,
                                 travelled: 0.0,
                                 blast: 0.0,
+                                bounces: 0,
                                 range: SUMMON_RANGE + 80.0,
                             });
                         }

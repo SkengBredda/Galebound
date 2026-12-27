@@ -373,24 +373,6 @@ fn pack(parts: &mut [Part]) -> (u32, u32, Vec<u8>) {
 
 // ------------------------------------------------------------------ main
 
-const MOTIONS: [(&str, Motion); 15] = [
-    ("jab", Motion::Jab),
-    ("thrust", Motion::Thrust),
-    ("slam", Motion::Slam),
-    ("uppercut", Motion::Uppercut),
-    ("flurry", Motion::Flurry),
-    ("spin", Motion::Spin),
-    ("sweep", Motion::Sweep),
-    ("kick", Motion::Kick),
-    ("stomp", Motion::Stomp),
-    ("dive", Motion::Dive),
-    ("rise", Motion::Rise),
-    ("spike", Motion::Spike),
-    ("shoot", Motion::Shoot),
-    ("cast", Motion::Cast),
-    ("throw", Motion::Throw),
-];
-
 const EVERY_WEAPON: [(&str, Weapon); 21] = [
     ("club", Weapon::Club),
     ("stick", Weapon::Stick),
@@ -620,8 +602,8 @@ fn build_parts(body: u8, skin_tone: u8, hair_color: u8, top_dye: u8, bottom_dye:
         // things the other hand holds
         let off = format!("offhand_{}", name);
         let item: Option<Part> = match w {
-            Weapon::TwinDaggers => bake_far(&off, hand, |c| dagger(c, hand, dir(90.0))),
-            Weapon::DualPistols => bake_far(&off, hand, |c| pistol(c, hand, add_angle(dir(90.0), -50.0))),
+            Weapon::TwinDaggers => bake_far(&off, hand, |c| dagger(&mut Hd { c, o: hand, k: weapon_scale(Weapon::TwinDaggers) }, hand, dir(90.0))),
+            Weapon::DualPistols => bake_far(&off, hand, |c| pistol(&mut Hd { c, o: hand, k: weapon_scale(Weapon::DualPistols) }, hand, dir(90.0))),
             Weapon::Gauntlets => bake_far(&off, hand, |c| gauntlet(c, hand)),
             _ => None,
         };
@@ -660,6 +642,44 @@ fn f(v: f32) -> String {
     if s == "-0" { "0".into() } else { s }
 }
 
+/// Every attack and ability made for whoever carries this weapon.
+fn moves_with(w: Weapon) -> Vec<Motion> {
+    use galebound_core::classes::{AttackKind::*, EVERY_CLASS};
+    use galebound_core::{jobs::ALL_JOBS, skills::SKILLS};
+    let mut out: Vec<Motion> = Vec::new();
+    let mut add = |m: Motion| {
+        if !out.contains(&m) {
+            out.push(m);
+        }
+    };
+    for &class in EVERY_CLASS.iter() {
+        for job in std::iter::once(None).chain(ALL_JOBS.iter().copied().filter(|j| j.info().base == class).map(Some)) {
+            if crate::poses::family(job.map(|j| j.info().weapon).unwrap_or(class.info().weapon)) != crate::poses::family(w) {
+                continue;
+            }
+            for kind in [LightNeutral, LightSide, LightDown, AirNeutral, AirSide, AirDown, HeavyNeutral, HeavySide, HeavyDown, AirHeavyNeutral, AirHeavyDown] {
+                add(moves::motion_for(class, job, kind));
+            }
+            for s in SKILLS.iter().filter(|s| s.class == class && s.job == job) {
+                moves::skill_motion(s.id).into_iter().for_each(&mut add);
+            }
+        }
+    }
+    out
+}
+
+/// "MoonArc" becomes "moon_arc".
+fn motion_name(m: Motion) -> String {
+    let mut out = String::new();
+    for ch in format!("{:?}", m).chars() {
+        if ch.is_uppercase() && !out.is_empty() {
+            out.push('_');
+        }
+        out.push(ch.to_ascii_lowercase());
+    }
+    out
+}
+
 /// Every animation the rig ships with: a name, which weapon is held, and
 /// which movement it is.
 fn animation_list() -> Vec<(String, Option<Weapon>, Anim)> {
@@ -676,10 +696,13 @@ fn animation_list() -> Vec<(String, Option<Weapon>, Anim)> {
         ("block".into(), None, Anim::Block),
     ];
     for (wname, w) in EVERY_WEAPON {
-        v.push((format!("{}/battle", wname), Some(w), Anim::Battle));
-        v.push((format!("{}/idle", wname), Some(w), Anim::Idle));
-        for (mname, m) in MOTIONS {
-            v.push((format!("{}/{}", wname, mname), Some(w), Anim::Attack(m)));
+        let carried = [
+            ("battle", Anim::Battle), ("idle", Anim::Idle), ("run", Anim::Run), ("jump_up", Anim::JumpUp),
+            ("fall", Anim::Fall), ("dodge", Anim::Dodge), ("air_jump", Anim::AirJump),
+        ];
+        v.extend(carried.map(|(n, a)| (format!("{}/{}", wname, n), Some(w), a)));
+        for m in moves_with(w) {
+            v.push((format!("{}/{}", wname, motion_name(m)), Some(w), Anim::Attack(m)));
         }
     }
     v
@@ -691,10 +714,12 @@ fn write_animations(look: &Appearance, fem: bool, rest: &Rig, rest_ang: &[(&str,
     for (i, (name, weapon, anim)) in list.iter().enumerate() {
         let n = anim.frames();
         let fps = anim.fps();
-        let looping = !matches!(anim, Anim::Hurt | Anim::Attack(_) | Anim::JumpUp | Anim::Fall);
+        let looping = !matches!(anim, Anim::Hurt | Anim::Attack(_) | Anim::JumpUp | Anim::Fall | Anim::Dodge | Anim::AirJump);
         let mut bones: Vec<(String, String, String)> = Vec::new(); // bone, rotate keys, translate keys
         let mut rot: std::collections::BTreeMap<String, Vec<String>> = Default::default();
         let mut hip: Vec<String> = Vec::new();
+        let mut face: Vec<String> = Vec::new(); // which way the whole body looks
+        let mut turns = false;
         let last = if looping { n } else { n - 1 };
         for fr in 0..=last {
             let frame = (fr % n) as u8;
@@ -709,18 +734,25 @@ fn write_animations(look: &Appearance, fem: bool, rest: &Rig, rest_ang: &[(&str,
                     f(wrap(ang - base))
                 ));
             }
+            // rolls and flips turn the whole body around its middle
+            rot.entry("hip".into()).or_default().push(format!("{{\"time\":{},\"angle\":{},\"curve\":\"stepped\"}}", ft(t), f(wrap(-p.spin))));
+            let (sn, cs) = p.spin.to_radians().sin_cos();
+            let (dx, dy) = (r.pelvis.0 - MIDDLE.0, r.pelvis.1 - MIDDLE.1);
+            let hips = (MIDDLE.0 + dx * cs - dy * sn, MIDDLE.1 + dx * sn + dy * cs);
             hip.push(format!(
                 "{{\"time\":{},\"x\":{},\"y\":{},\"curve\":\"stepped\"}}",
                 ft(t),
-                f(r.pelvis.0 - rest.pelvis.0),
-                f(rest.pelvis.1 - r.pelvis.1)
+                f(hips.0 - rest.pelvis.0),
+                f(rest.pelvis.1 - hips.1)
             ));
+            turns |= p.turn;
+            face.push(format!("{{\"time\":{},\"x\":{},\"y\":1,\"curve\":\"stepped\"}}", ft(t), if p.turn { -1 } else { 1 }));
         }
-        bones.push(("hip".to_string(), String::new(), hip.join(",")));
         for (bone, keys) in rot {
-            bones.push((bone, keys.join(","), String::new()));
+            let moved = if bone == "hip" { hip.join(",") } else { String::new() };
+            bones.push((bone, keys.join(","), moved));
         }
-        let body = bones
+        let mut body = bones
             .iter()
             .map(|(b, r, t)| {
                 let mut parts: Vec<String> = Vec::new();
@@ -734,6 +766,9 @@ fn write_animations(look: &Appearance, fem: bool, rest: &Rig, rest_ang: &[(&str,
             })
             .collect::<Vec<_>>()
             .join(",\n");
+        if turns {
+            body.push_str(&format!(",\n    \"root\": {{ \"scale\":[{}] }}", face.join(",")));
+        }
         out.push_str(&format!("  \"{}\": {{\n   \"bones\": {{\n{}\n   }}\n  }}", name, body));
         out.push_str(if i + 1 == list.len() { "\n" } else { ",\n" });
     }
@@ -884,9 +919,9 @@ fn check_sheet(dir: &str, body: u8, skin_tone: u8, hair_color: u8, top_dye: u8, 
         (None, Anim::Idle, 0),
         (None, Anim::Run, 2),
         (Some(Weapon::SwordShield), Anim::Battle, 0),
-        (Some(Weapon::SwordShield), Anim::Attack(Motion::Jab), 1),
-        (Some(Weapon::Greatsword), Anim::Attack(Motion::Slam), 1),
-        (Some(Weapon::Bow), Anim::Attack(Motion::Shoot), 1),
+        (Some(Weapon::SwordShield), Anim::Attack(Motion::Jab), 3),
+        (Some(Weapon::Greatsword), Anim::Attack(Motion::Slam), 3),
+        (Some(Weapon::Bow), Anim::Attack(Motion::Shoot), 3),
     ];
     let (cw, ch) = (SIZE, HEIGHT);
     let w = cw * shots.len() as i32;

@@ -40,7 +40,8 @@
 // runs as a test (export-spine.bat), so a normal game build doesn't call them.
 #![cfg_attr(not(test), allow(dead_code))]
 
-use crate::charsprite::{self, motion_for, Anim, FEET_X, FEET_Y, HEIGHT, SIZE};
+use crate::charsprite::{self, Anim, FEET_X, FEET_Y, HEIGHT, SIZE};
+use crate::moves::motion_for;
 use crate::pixel::Canvas;
 use galebound_core::appearance::{self as ap, Appearance};
 use galebound_core::classes::{attack_def, AttackKind, ClassId, Weapon};
@@ -171,13 +172,13 @@ pub fn cell_anim(o: &Outfit, row: Row, col: i32) -> (Anim, u8) {
     let f = col as u8;
     match row {
         Row::Idle => (Anim::Idle, f),
-        Row::Light | Row::Heavy => (Anim::Attack(motion_for(o.class, attack_kind(row).unwrap())), f),
+        Row::Light | Row::Heavy => (Anim::Attack(motion_for(o.class, None, attack_kind(row).unwrap())), f * 2 + 1),
         Row::Block => (Anim::Block, f),
         Row::Jump => {
             if f < 2 {
-                (Anim::JumpUp, f)
+                (Anim::JumpUp, f * 2 + 1)
             } else {
-                (Anim::Fall, f - 2)
+                (Anim::Fall, f * 2 - 3)
             }
         }
     }
@@ -185,8 +186,9 @@ pub fn cell_anim(o: &Outfit, row: Row, col: i32) -> (Anim, u8) {
 
 /// How long each frame is shown, in seconds. Attacks use the real attack
 /// timing (core/src/classes.rs): the wind-up lasts the startup, the hit
-/// lasts the active time, and the recovery is split over frames 2 and 3,
-/// exactly as `charsprite::attack_frame` picks them in play.
+/// lasts the active time, and the recovery is split over the last two
+/// columns. (In play the game also draws the in-between frames; the sheet
+/// holds the four key poses.)
 pub fn frame_durations(o: &Outfit, row: Row) -> [f32; 4] {
     match attack_kind(row) {
         Some(k) => {
@@ -243,7 +245,7 @@ pub fn metadata_json(body: u8, o: &Outfit) -> String {
     for (ri, row) in ROW_ORDER.iter().enumerate() {
         let d = frame_durations(o, *row);
         let total: f32 = d.iter().sum();
-        let motion = attack_kind(*row).map(|k| format!("\"{:?}\"", motion_for(o.class, k))).unwrap_or("null".into());
+        let motion = attack_kind(*row).map(|k| format!("\"{:?}\"", motion_for(o.class, None, k))).unwrap_or("null".into());
         let kind = attack_kind(*row).map(|k| format!("\"{:?}\"", k)).unwrap_or("null".into());
         j.push_str("    {\n");
         j.push_str(&format!("      \"name\": \"{}\",\n      \"row\": {},\n", row.name(), row.index()));

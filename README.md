@@ -410,7 +410,9 @@ src/         the client (macroquad): rendering, UI, input
   online.rs    server address, "remember me" token, animation codes
   gfx.rs       640x360 pixel canvas, pixel-snapped shapes, pixel text
   pixel.rs     CPU pixel canvas: exact shapes, per-part outlines, shading
-  poses.rs     THE ANIMATION BOOK: every pose, in plain numbers (start here)
+  moves.rs     THE MOVE BOOK: how each class stands, runs and fights (start here)
+  flourish.rs  each class's own slash and impact effects
+  poses.rs     the animation book: poses everyone shares
   charsprite.rs draws characters from the poses: skeleton, body, clothes, hair
   art.rs       enemies, props, terrain tiles, parallax backgrounds
   font.rs      hand-made pixel font
@@ -429,8 +431,9 @@ src/         the client (macroquad): rendering, UI, input
 
 ## Changing how characters move
 
-All poses live in `src/poses.rs`, and **CHARACTERS.md** explains how to
-edit them step by step. Double-click `preview-poses.bat` to see every class
+How each class moves lives in `src/moves.rs`, and **CHARACTERS.md** explains
+how to edit it step by step. Double-click `preview-moves.bat` to see every
+move of every class as film strips, or `preview-poses.bat` to see every class
 in every pose (with attack hitboxes) in `pose_preview.png`, and press **F3**
 in the game to see hitboxes live.
 
@@ -443,7 +446,7 @@ Everything is anime pixel art, generated in code (no image files needed):
 - **Characters** (`charsprite.rs`) are built on a real skeleton (pelvis,
   spine, head; shoulder, elbow, fist; hip, knee, ankle, foot) with joint
   limits - knees only bend backward, elbows only forward - and feet that stay
-  planted on the ground. Every pose lives in `poses.rs` as plain numbers
+  planted on the ground. Every pose lives in `moves.rs` and `poses.rs` as plain numbers
   (see **CHARACTERS.md** for how to edit them): a relaxed idle, a battle
   stance after fighting, 8-frame run with a real push-off, punch, high kick
   (chamber, extend, re-chamber), jump tuck, fall, dodge, hurt, defeat and

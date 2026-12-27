@@ -19,19 +19,19 @@
     {
       "name": "idle",
       "row": 0,
-      "fps": 3.000,
+      "fps": 3.500,
       "loop": true,
-      "duration": 1.333,
+      "duration": 1.143,
       "grounded": true,
-      "play_order": [0, 1, 2, 1, 0, 1, 2, 1, 0, 1, 2, 3],
+      "play_order": [0, 1, 2, 1, 0, 1, 2, 1, 0, 1, 2, 3, 0, 1, 2, 1, 0, 1, 2, 1, 0, 3, 4, 5, 5, 6, 6, 5, 6, 6, 7, 0],
       "attack_kind": null,
       "motion": null,
       "game_state": "standing still, out of combat",
       "frames": [
-        { "index": 0, "x": 0, "y": 0, "w": 96, "h": 96, "duration": 0.333, "renderer": "Idle frame 0" },
-        { "index": 1, "x": 96, "y": 0, "w": 96, "h": 96, "duration": 0.333, "renderer": "Idle frame 1" },
-        { "index": 2, "x": 192, "y": 0, "w": 96, "h": 96, "duration": 0.333, "renderer": "Idle frame 2" },
-        { "index": 3, "x": 288, "y": 0, "w": 96, "h": 96, "duration": 0.333, "renderer": "Idle frame 3" }
+        { "index": 0, "x": 0, "y": 0, "w": 96, "h": 96, "duration": 0.286, "renderer": "Idle frame 0" },
+        { "index": 1, "x": 96, "y": 0, "w": 96, "h": 96, "duration": 0.286, "renderer": "Idle frame 1" },
+        { "index": 2, "x": 192, "y": 0, "w": 96, "h": 96, "duration": 0.286, "renderer": "Idle frame 2" },
+        { "index": 3, "x": 288, "y": 0, "w": 96, "h": 96, "duration": 0.286, "renderer": "Idle frame 3" }
       ]
     },
     {
@@ -43,13 +43,13 @@
       "grounded": true,
       "play_order": [0, 1, 2, 3],
       "attack_kind": "LightNeutral",
-      "motion": "Jab",
+      "motion": "StaffTwirl",
       "game_state": "light attack (standing, no direction)",
       "frames": [
-        { "index": 0, "x": 0, "y": 96, "w": 96, "h": 96, "duration": 0.092, "renderer": "Attack(Jab) frame 0" },
-        { "index": 1, "x": 96, "y": 96, "w": 96, "h": 96, "duration": 0.115, "renderer": "Attack(Jab) frame 1" },
-        { "index": 2, "x": 192, "y": 96, "w": 96, "h": 96, "duration": 0.092, "renderer": "Attack(Jab) frame 2" },
-        { "index": 3, "x": 288, "y": 96, "w": 96, "h": 96, "duration": 0.092, "renderer": "Attack(Jab) frame 3" }
+        { "index": 0, "x": 0, "y": 96, "w": 96, "h": 96, "duration": 0.092, "renderer": "Attack(StaffTwirl) frame 1" },
+        { "index": 1, "x": 96, "y": 96, "w": 96, "h": 96, "duration": 0.115, "renderer": "Attack(StaffTwirl) frame 3" },
+        { "index": 2, "x": 192, "y": 96, "w": 96, "h": 96, "duration": 0.092, "renderer": "Attack(StaffTwirl) frame 5" },
+        { "index": 3, "x": 288, "y": 96, "w": 96, "h": 96, "duration": 0.092, "renderer": "Attack(StaffTwirl) frame 7" }
       ]
     },
     {
@@ -61,13 +61,13 @@
       "grounded": true,
       "play_order": [0, 1, 2, 3],
       "attack_kind": "HeavyNeutral",
-      "motion": "Cast",
+      "motion": "OrbPush",
       "game_state": "heavy attack (standing, no direction)",
       "frames": [
-        { "index": 0, "x": 0, "y": 192, "w": 96, "h": 96, "duration": 0.299, "renderer": "Attack(Cast) frame 0" },
-        { "index": 1, "x": 96, "y": 192, "w": 96, "h": 96, "duration": 0.058, "renderer": "Attack(Cast) frame 1" },
-        { "index": 2, "x": 192, "y": 192, "w": 96, "h": 96, "duration": 0.172, "renderer": "Attack(Cast) frame 2" },
-        { "index": 3, "x": 288, "y": 192, "w": 96, "h": 96, "duration": 0.172, "renderer": "Attack(Cast) frame 3" }
+        { "index": 0, "x": 0, "y": 192, "w": 96, "h": 96, "duration": 0.299, "renderer": "Attack(OrbPush) frame 1" },
+        { "index": 1, "x": 96, "y": 192, "w": 96, "h": 96, "duration": 0.058, "renderer": "Attack(OrbPush) frame 3" },
+        { "index": 2, "x": 192, "y": 192, "w": 96, "h": 96, "duration": 0.172, "renderer": "Attack(OrbPush) frame 5" },
+        { "index": 3, "x": 288, "y": 192, "w": 96, "h": 96, "duration": 0.172, "renderer": "Attack(OrbPush) frame 7" }
       ]
     },
     {
@@ -100,10 +100,10 @@
       "motion": null,
       "game_state": "in the air: frames 0-1 while rising (0 = fast), 2-3 while falling (3 = fast)",
       "frames": [
-        { "index": 0, "x": 0, "y": 384, "w": 96, "h": 96, "duration": 0.125, "renderer": "JumpUp frame 0" },
-        { "index": 1, "x": 96, "y": 384, "w": 96, "h": 96, "duration": 0.125, "renderer": "JumpUp frame 1" },
-        { "index": 2, "x": 192, "y": 384, "w": 96, "h": 96, "duration": 0.125, "renderer": "Fall frame 0" },
-        { "index": 3, "x": 288, "y": 384, "w": 96, "h": 96, "duration": 0.125, "renderer": "Fall frame 1" }
+        { "index": 0, "x": 0, "y": 384, "w": 96, "h": 96, "duration": 0.125, "renderer": "JumpUp frame 1" },
+        { "index": 1, "x": 96, "y": 384, "w": 96, "h": 96, "duration": 0.125, "renderer": "JumpUp frame 3" },
+        { "index": 2, "x": 192, "y": 384, "w": 96, "h": 96, "duration": 0.125, "renderer": "Fall frame 1" },
+        { "index": 3, "x": 288, "y": 384, "w": 96, "h": 96, "duration": 0.125, "renderer": "Fall frame 3" }
       ]
     }
   ]

@@ -7,6 +7,99 @@ so the whole history is in one place.
 
 ---
 
+## 0.19.0 – Every class moves its own way
+*27 December 2026*
+
+Main game. Update everyone at the same time (see the note at the bottom).
+
+**Changed: all 19 classes have their own body language**
+Before this, most classes shared the same standing, running, jumping and
+attack poses with a different weapon in hand. Now each has its own idle (with
+a little habit it does now and then), run, jump, fall, double jump and dodge:
+- **Novice** rests the stick on a shoulder and dives out of the way.
+- **Vanguard** leans on the sword, raps the shield, and dodges behind it.
+- **Duskblade** flips a dagger and runs low with arms streaming behind.
+- **Stormfist** shadow-boxes, slips punches and double jumps with a backflip
+  kick.
+- **Windrunner** bounds like a deer and rolls neatly out of danger.
+- **Aethermancer** glides, and stirs the air under a floating staff.
+- **Gunslinger** twirls a pistol, swaggers when running and cartwheels.
+- **Berserker** drags the greatsword through the dirt.
+- **Paladin** stands parade straight behind the greatshield.
+- **Surge Monk** never lets the nunchucks stop.
+- **Warlord** marches like a general.
+- **Umbral Ninja** always keeps one hand on the hilt.
+- **Soul Reaper** slouches along with the sickle over a shoulder.
+- **Witch Hunter** stalks with the crossbow up.
+- **Beast Master** lopes like a wolf, chest near the ground.
+- **Oracle** floats cross-legged.
+- **Gambler** riffles the deck and strolls, even in a hurry.
+- **Engineer** thumps the cannon until it stops rattling, and waddles.
+- **Sniper** is quiet, compact and patient.
+
+**Changed: attacks and abilities**
+- There are now about 120 different moves instead of 15. Attacks have 8
+  drawn frames instead of 4, so there is a real wind-up, a snap and a follow
+  through.
+- Moves can roll, flip and twirl the whole body (cartwheels, backflip shots,
+  spinning blades).
+- Every ability has its own move. Buffs, heals and turrets, which used to
+  show nothing, now strike a pose. The pose is only for show: you can still
+  move and attack during it.
+- **Hundred Fists** shows a new punch for every hit, and so do the other
+  multi-hit abilities.
+- Pistols, the hand cannon, both shields and the gauntlets were redrawn.
+
+**Changed: every class has its own effects**
+- Slashes, impacts, muzzle flashes and shockwaves are drawn in each class's
+  own shape and colours: embers for the Berserker, lightning for the
+  Stormfist, gears for the Engineer, silver crosses for the Witch Hunter,
+  crosshairs for the Sniper and so on.
+
+**Changed: abilities that felt too alike**
+- **Witch Hunter:** normal bolts no longer pierce, and hit about 12% harder
+  instead. **Silver Volley** is now five bolts fired one after another into
+  one target, each hitting harder than the last.
+- **Sniper:** Suppressing Fire is replaced by **Vantage Point**: leap
+  backward, safe from harm, and fire one heavy round that knocks back
+  whatever was chasing you. It keeps the old level, Mana cost and cooldown,
+  and stays in the same hotbar slot. Piercing is now the Sniper's own thing
+  among the advanced marksmen.
+- **Engineer:** turrets can only be built standing on the ground. Trying it
+  in the air costs no Mana and starts no cooldown.
+- **Gunslinger:** **Ricochet** really ricochets. The bullet bounces from
+  monster to monster and can hit 5 of them, even ones behind you.
+
+**Fixed**
+- The login screen showed v0.15.1. It now always shows the real version.
+
+**Added: preview tool**
+- `preview-moves.bat` draws every move of every class as film strips (one
+  picture per class, in `moves_preview`), and all the effects in
+  `effects_preview.png`.
+- The Spine files from `export-spine.bat` now have each weapon's own moves,
+  and the player sprite sheets were redrawn to match.
+
+**Where the art comes from:** everything is still drawn by the game's own
+code. The sprite packs in the Assets folder were used for ideas about motion
+only. Nothing from them is copied into the game.
+
+**Tests**
+- 137 in the rules engine (up from 133), 9 end-to-end on the server, 26 on
+  the drawing side.
+- New: Ricochet bounces to a monster behind you, Silver Volley fires exactly
+  five bolts that don't pierce, Vantage Point carries you backward unharmed,
+  turrets need ground, every class moves differently from every other, every
+  class has its own effects, and resting weapons don't sink into the floor.
+- Every strike of every class and advanced class still lands inside its
+  hitbox. Attack timing and hitboxes are unchanged.
+
+**Note for mixed versions:** 0.18.0 and 0.19.0 games can still play together,
+but the older game shows a plain jab whenever a 0.19.0 player uses one of the
+new moves, until it is updated.
+
+---
+
 ## 0.18.0 – Chibi characters and player sprite sheets
 *3 December 2026*
 

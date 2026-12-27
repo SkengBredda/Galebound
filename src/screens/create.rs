@@ -149,8 +149,7 @@ impl CreateScreen {
         };
         let (anim, frame) = match (self.preview, attack) {
             (Preview::Attack, Some((k, p))) => {
-                let f = if p < 0.15 { 0 } else if p < 0.35 { 1 } else if p < 0.55 { 2 } else { 3 };
-                (Anim::Attack(charsprite::motion_for(self.class, k)), f)
+                (Anim::Attack(crate::moves::motion_for(self.class, None, k)), charsprite::attack_frame_at(p / 0.7))
             }
             (Preview::Walk, _) => (Anim::Run, charsprite::frame_for_loop(Anim::Run, at * 0.7)),
             _ => (Anim::Idle, charsprite::frame_for_loop(Anim::Idle, at)),

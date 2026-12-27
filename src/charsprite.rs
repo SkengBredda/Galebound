@@ -18,9 +18,10 @@
 
 use crate::pixel::{from3, light, mix, rgb, shadow, Canvas, Px, INK};
 use galebound_core::appearance::{Appearance, DYES, HAIR_COLORS, ORIGINAL_DYES, SKIN_TONES};
-use crate::poses::{pose_for, Limb, Plant, Pose, SwooshAt};
+use crate::moves::{self, Key};
+use crate::poses::{pose_for, Limb, Plant, Pose};
 use crate::stances::{self as st, Hand, Stance};
-use galebound_core::classes::{AttackKind, ClassId, Weapon};
+use galebound_core::classes::Weapon;
 
 pub const SIZE: i32 = 96;
 pub const HEIGHT: i32 = 96;
@@ -66,6 +67,20 @@ pub enum Motion {
     Stomp,
     /// Hundred Fists: rapid punches, front fist then back fist, one per hit.
     Flurry,
+    // 0.19.0: moves that belong to one class or ability. Each one's poses
+    // are in moves.rs under the same name.
+    Hew, ShinCut, AirHew, Plunge, ShieldUp, ChargeCleave, Earthsplit, ShieldRush, ShoulderBash,
+    Whirl, Roar, Bastion, BigHew, BigSweep, BigRise, Cataclysm, Frenzy, ShieldDrop, Sanctuary,
+    TwinCut, Dart, LegSlice, Buzzsaw, KnifeFan, ShadowStep, Scatter, Corkscrew, Nightfall,
+    TwinFlurry, Veil, Assassinate, OneTwo, Elbow, LegSweep, RoundKick, RisingFist, Palm, QuakeStomp,
+    DragonRise, CometKick, Chi, Typhoon, ChuckEight, ChuckLash, ThunderRush, StaffCrack, StaffLunge,
+    StaffCircle, Banner, QuickCut, Iai, SickleHook, ChainThrow, Spiral, BowCuff, SlideKick,
+    BowTwirl, SkyShot, LongDraw, FanShot, BackflipShot, GaleLeap, RainShot, Hawkeye, StormDraw,
+    StampedeDraw, HawkCall, ClawSwipe, Shoulder, KneelShot, Repeater, TrapToss, CannonShot,
+    CannonBlast, Deploy, VantageLeap, StaffTwirl, RuneSweep, GustRing, OrbPush, ArcFlick, RuneBurst,
+    Levitate, StarCall, SkyCall, Cyclone, Ward, MeteorCall, OrbFlick, Blessing, Converge, CardFlick,
+    CardFan, Dice, PistolWhip, HipShot, GunSpin, SplitShot, DownShot, TwinVolley, Cartwheel,
+    BehindBack, GunTwirl, BulletDance, DeadEye, Breathe,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -77,6 +92,8 @@ pub enum Anim {
     Run,
     JumpUp,
     Fall,
+    /// The extra jump in mid-air (flips, spins and so on).
+    AirJump,
     Attack(Motion),
     Dodge,
     Hurt,
@@ -93,11 +110,9 @@ pub enum Anim {
 impl Anim {
     pub fn frames(self) -> u8 {
         match self {
-            Anim::Idle | Anim::Battle => 4,
-            Anim::Run => 8,
-            Anim::JumpUp | Anim::Fall => 2,
-            Anim::Attack(_) => 4,
-            Anim::Dodge => 2,
+            Anim::Battle => 4,
+            Anim::Idle | Anim::Run | Anim::AirJump | Anim::Attack(_) => 8,
+            Anim::JumpUp | Anim::Fall | Anim::Dodge => 4,
             Anim::Hurt | Anim::Dead => 1,
             Anim::Talk => 4,
             Anim::Climb => 4,
@@ -106,51 +121,14 @@ impl Anim {
     }
     pub fn fps(self) -> f32 {
         match self {
-            Anim::Idle => 3.0,
-            Anim::Battle => 4.0,
+            Anim::Idle => 3.5,
+            Anim::Battle => 5.0,
             Anim::Run => 12.0,
             Anim::Talk => 5.0,
             Anim::Block => 6.0,
+            Anim::Attack(_) | Anim::AirJump => 16.0,
             _ => 8.0,
         }
-    }
-}
-
-/// Which body motion each attack uses, by class.
-pub fn motion_for(class: ClassId, kind: AttackKind) -> Motion {
-    use AttackKind::*;
-    let w = class.info().weapon;
-    let ranged = matches!(w, Weapon::Bow | Weapon::Staff | Weapon::DualPistols);
-    let ranged_motion = if w == Weapon::Bow { Motion::Shoot } else { Motion::Cast };
-    match kind {
-        LightNeutral => Motion::Jab,
-        LightSide => if ranged { ranged_motion } else { Motion::Thrust },
-        LightDown => Motion::Sweep,
-        AirNeutral => Motion::Spin,
-        AirSide => if ranged { ranged_motion } else { Motion::Thrust },
-        AirDown => match class {
-            ClassId::Stormfist | ClassId::Windrunner => Motion::Stomp,
-            _ => Motion::Spike,
-        },
-        HeavyNeutral => match class {
-            ClassId::Duskblade => Motion::Throw,
-            ClassId::Vanguard | ClassId::Stormfist | ClassId::Novice => Motion::Uppercut,
-            _ => ranged_motion,
-        },
-        HeavySide => match class {
-            ClassId::Stormfist => Motion::Kick,
-            ClassId::Gunslinger => Motion::Spin,
-            ClassId::Vanguard | ClassId::Duskblade | ClassId::Novice => Motion::Thrust,
-            _ => ranged_motion,
-        },
-        HeavyDown => match class {
-            ClassId::Duskblade => Motion::Throw,
-            ClassId::Windrunner => Motion::Shoot,
-            ClassId::Aethermancer => Motion::Cast,
-            _ => Motion::Slam,
-        },
-        AirHeavyNeutral => Motion::Rise,
-        AirHeavyDown => if ranged { Motion::Cast } else { Motion::Dive },
     }
 }
 
@@ -255,7 +233,7 @@ fn build_rig(p: &Pose, fem: bool) -> Rig {
         Plant::Back => ground - drop_of(&bl0),
         Plant::Air => ground - (THIGH + SHIN + ANKLE_H),
     } - p.lift;
-    let pelvis = (FEET_X as f32, py);
+    let pelvis = (FEET_X as f32 + p.shift, py);
     let shift = |l: Leg| Leg {
         hip: (l.hip.0 + pelvis.0, l.hip.1 + pelvis.1),
         knee: (l.knee.0 + pelvis.0, l.knee.1 + pelvis.1),
@@ -549,17 +527,7 @@ fn stance_for(w: Weapon, anim: Anim, frame: u8) -> Option<Stance> {
 
 /// Turn a stance into a pose: fold the legs so the feet land where the
 /// stance puts them, then the arms so the hands do.
-/// A few weapons are drawn turned away from the hand that holds them:
-/// a pistol's barrel sits across the fist rather than along it. A stance
-/// says where the weapon itself points, so that turn is added back on.
-fn draw_turn(w: Weapon) -> f32 {
-    match w {
-        Weapon::DualPistols => 50.0,
-        _ => 0.0,
-    }
-}
-
-fn stance_pose(w: Weapon, s: &Stance, base: &Pose, fem: bool) -> Pose {
+fn stance_pose(s: &Stance, base: &Pose, fem: bool) -> Pose {
     let lean = s.lean + s.bend * 0.5;
     // Legs. The ankle sits a little above the sole, so take the foot's spot
     // on the ground and lift it by the ankle's own height.
@@ -625,8 +593,8 @@ fn stance_pose(w: Weapon, s: &Stance, base: &Pose, fem: bool) -> Pose {
     // The weapon's angle is stored against the forearm, so work out where
     // the forearm ended up and take the difference.
     let r = build_rig(&p, fem);
-    p.weapon = wrap(90.0 + s.a - r.fa.fore_deg + draw_turn(w));
-    p.back_weapon = wrap(90.0 + s.a2 - r.ba.fore_deg + draw_turn(w));
+    p.weapon = wrap(90.0 + s.a - r.fa.fore_deg);
+    p.back_weapon = wrap(90.0 + s.a2 - r.ba.fore_deg);
     p.aim = None;
     p
 }
@@ -643,28 +611,141 @@ fn nudge_to_aim(mut p: Pose, aim: P2, fem: bool, most: f32) -> Pose {
     p
 }
 
-/// The finished pose for a frame: a fighting stance where the weapon has
-/// one, otherwise the animation book's pose, with any aim applied.
-fn final_pose(look: &Appearance, weapon: Option<Weapon>, anim: Anim, frame: u8) -> Pose {
-    let frame = frame % anim.frames();
+/// One of the four key poses of a move that moves.rs leaves to the weapon's
+/// stances (stances.rs) or the animation book (poses.rs).
+fn shared_pose(look: &Appearance, weapon: Option<Weapon>, anim: Anim, frame: u8) -> Pose {
     let base = pose_for(anim, frame, weapon);
-    let p = match weapon.and_then(|w| stance_for(w, anim, frame).map(|s| (w, s))) {
-        Some((w, s)) => {
-            let mut p = stance_pose(w, &s, &base, look.feminine());
-            if anim == Anim::Battle {
-                p.lift = [0.0, -0.4, -0.8, -0.4][frame as usize % 4]; // breathing
-            }
-            // the frame that connects: line the strike up with its hitbox
-            if frame == 1 {
-                if let Some(aim) = base.aim {
-                    p = nudge_to_aim(p, aim, look.feminine(), 20.0);
-                }
+    let p = match weapon.and_then(|w| stance_for(w, anim, frame)) {
+        Some(s) => {
+            let mut p = stance_pose(&s, &base, look.feminine());
+            // the pose that connects: line the strike up with its hitbox
+            if let (Anim::Attack(_), 1, Some(aim)) = (anim, frame, base.aim) {
+                p = nudge_to_aim(p, aim, look.feminine(), 20.0);
             }
             p
         }
         None => base,
     };
     apply_aim(p, look.feminine())
+}
+
+/// The four key poses of a move, with every aim worked out and the weapon
+/// angles measured on the dial rather than against the arm.
+fn attack_keys(look: &Appearance, weapon: Option<Weapon>, m: Motion) -> [Key; 4] {
+    let fem = look.feminine();
+    let mut keys = match moves::keys(m) {
+        Some(keys) => keys.map(|key| {
+            if key.pose.aim.is_none() {
+                return key;
+            }
+            let mut pose = apply_aim(key.pose, fem);
+            pose.aim = None;
+            // a weapon that was roughly in line with the arm stays in line
+            let fore = build_rig(&pose, fem).fa.fore_deg;
+            let w = if wrap(key.w - fore).abs() < 60.0 { key.w + wrap(fore - key.w) } else { key.w };
+            Key { pose, w, ..key }
+        }),
+        None => [0u8, 1, 2, 3].map(|i| {
+            let mut pose = shared_pose(look, weapon, Anim::Attack(m), i);
+            pose.aim = None;
+            let r = build_rig(&pose, fem);
+            Key { pose, w: r.fa.fore_deg + pose.weapon, w2: r.ba.fore_deg + pose.back_weapon }
+        }),
+    };
+    if moves::keys(m).is_none() {
+        // measured angles can land either side of straight back: go the short way round
+        for i in 1..4 {
+            keys[i].w = keys[i - 1].w + wrap(keys[i].w - keys[i - 1].w);
+            keys[i].w2 = keys[i - 1].w2 + wrap(keys[i].w2 - keys[i - 1].w2);
+        }
+    }
+    keys
+}
+
+/// Frame `frame` (of 8) of an attack.
+fn attack_key(look: &Appearance, weapon: Option<Weapon>, m: Motion, frame: u8) -> Key {
+    let keys = attack_keys(look, weapon, m);
+    let (a, b, t) = moves::TWEEN[frame as usize % 8];
+    let (mut from, to) = (keys[a], keys[b]);
+    if frame == 0 {
+        // coming out of the settled pose: forget any full turns it ended with
+        from.w = to.w + wrap(from.w - to.w);
+        from.w2 = to.w2 + wrap(from.w2 - to.w2);
+        from.pose.spin = to.pose.spin + wrap(from.pose.spin - to.pose.spin);
+    }
+    moves::between(&from, &to, t)
+}
+
+/// How far along a two-handed weapon the other hand goes.
+fn off_hand_grip(w: Weapon) -> Option<f32> {
+    Some(match w {
+        Weapon::Greatsword => -4.5,
+        Weapon::Katana => -3.5,
+        Weapon::WarStaff => 7.0,
+        Weapon::Crossbow => 6.0,
+        Weapon::HandCannon => 7.0,
+        Weapon::OmniRifle => 9.0,
+        _ => return None,
+    })
+}
+
+/// Turns a key into a finished pose: works out the wrist angles, puts the
+/// other hand on the bowstring, or on the weapon when it's close enough.
+fn finish(key: Key, weapon: Option<Weapon>, fem: bool) -> Pose {
+    let mut p = key.pose;
+    let r = build_rig(&p, fem);
+    let d = dir(key.w);
+    if let Some(w) = weapon {
+        let hand = add(r.fa.hand, dir(r.fa.fore_deg), 0.8);
+        if matches!(w, Weapon::Bow | Weapon::Greatbow) && p.back_arm.bend > 120.0 {
+            p.draw = true;
+            p.back_arm = fold_arm(r.ba.sh, add(hand, d, -12.5), p.lean, Some((r.ba.sh.0 - 8.0, r.ba.sh.1 + 1.0)));
+        } else if let Some(g) = off_hand_grip(w) {
+            let spot = add(hand, d, g);
+            let dist = |a: P2, b: P2| ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt();
+            if dist(r.ba.hand, spot) < 9.5 && dist(r.ba.sh, spot) < UPPER + FORE + 1.5 {
+                p.back_arm = fold_arm(r.ba.sh, spot, p.lean, None);
+            }
+        }
+    }
+    let r = build_rig(&p, fem);
+    p.weapon = wrap(key.w - r.fa.fore_deg);
+    p.back_weapon = wrap(key.w2 - r.ba.fore_deg);
+    p
+}
+
+/// The finished pose for a frame.
+fn final_pose(look: &Appearance, weapon: Option<Weapon>, anim: Anim, frame: u8) -> Pose {
+    let frame = frame % anim.frames();
+    let f = frame as usize;
+    let key = match anim {
+        Anim::Idle => moves::idle(weapon, f),
+        Anim::Run => moves::run(weapon, f),
+        Anim::JumpUp => moves::jump_up(weapon, f),
+        Anim::Fall => moves::fall(weapon, f),
+        Anim::Dodge => moves::dodge(weapon, f),
+        Anim::AirJump => moves::air_jump(weapon, f),
+        Anim::Attack(m) => attack_key(look, weapon, m, frame),
+        Anim::Battle => {
+            let b = moves::body(weapon);
+            let mut p = shared_pose(look, weapon, anim, frame);
+            p.lift = b.bob[f % 4];
+            // rock from the hips, keeping the hands where they are
+            let rock = [0.0, 0.7, 1.0, 0.3][f % 4] * b.rock * 0.6;
+            p.lean += rock;
+            p.front_arm.swing -= rock;
+            p.back_arm.swing -= rock;
+            // sinking into the knees
+            if p.lift < 0.0 {
+                p.front_leg.bend -= p.lift * 5.0;
+                p.back_leg.bend -= p.lift * 5.0;
+                p.lift = 0.0;
+            }
+            return p;
+        }
+        _ => return shared_pose(look, weapon, anim, frame),
+    };
+    finish(key, weapon, look.feminine())
 }
 
 // =================================================================== palette
@@ -751,25 +832,109 @@ pub fn render(look: &Appearance, weapon: Option<Weapon>, anim: Anim, frame: u8) 
         return render_dead(&look, &pal);
     }
     let p = final_pose(&look, weapon, anim, frame);
-    let r = build_rig(&p, look.feminine());
+    let mut out = draw_pose(&look, &pal, weapon, &p);
+    // A tall hat over raised arms, or a blade sweeping past the feet, can
+    // run off the canvas: draw it again a little further in.
+    let mut p = p;
+    for _ in 0..6 {
+        let Some(b) = out.bounds() else { break };
+        if b.0 >= 1 && b.1 >= 1 && b.2 <= SIZE - 2 && b.3 <= HEIGHT - 2 {
+            break;
+        }
+        p.shift += if b.2 > SIZE - 2 { -2.0 } else if b.0 < 1 { 2.0 } else { 0.0 };
+        p.lift += if b.1 < 1 { -2.0 } else if b.3 > HEIGHT - 2 { 2.0 } else { 0.0 };
+        out = draw_pose(&look, &pal, weapon, &p);
+    }
+    if p.spin.rem_euclid(360.0) > 0.5 && p.spin.rem_euclid(360.0) < 359.5 {
+        out = roll(&out, p.spin);
+    }
+    if p.turn {
+        out = turned(&out);
+    }
+    out
+}
+
+/// The middle of the body: what flips and rolls turn around.
+const MIDDLE: P2 = (FEET_X as f32, FEET_Y as f32 - 26.0);
+
+/// The whole drawing rolled forward by `deg`, nudged back inside the canvas
+/// if a weapon would stick out. Enlarging it first (doubling along the
+/// diagonals) before turning keeps the pixels crisp at any angle.
+fn roll(src: &Canvas, deg: f32) -> Canvas {
+    let big = src.scale2x().scale2x();
+    let (sn, cs) = deg.to_radians().sin_cos();
+    let at = |x: i32, y: i32, ox: i32, oy: i32| {
+        let (dx, dy) = ((x - ox) as f32 + 0.5 - MIDDLE.0, (y - oy) as f32 + 0.5 - MIDDLE.1);
+        let (sx, sy) = (dx * cs + dy * sn + MIDDLE.0, -dx * sn + dy * cs + MIDDLE.1);
+        big.get((sx * 4.0).floor() as i32, (sy * 4.0).floor() as i32)
+    };
+    // where the turned drawing ends up, off the canvas or not
+    let (mut x0, mut y0, mut x1, mut y1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+    for y in -24..HEIGHT + 24 {
+        for x in -24..SIZE + 24 {
+            if at(x, y, 0, 0)[3] > 0 {
+                (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+            }
+        }
+    }
+    let fit = |lo: i32, hi: i32, size: i32| if lo < 1 { 1 - lo } else { (size - 2 - hi).min(0) };
+    let (ox, oy) = (fit(x0, x1, SIZE), fit(y0, y1, HEIGHT));
+    let mut out = Canvas::new(SIZE, HEIGHT);
+    for y in 0..HEIGHT {
+        for x in 0..SIZE {
+            out.px[(y * SIZE + x) as usize] = at(x, y, ox, oy);
+        }
+    }
+    out
+}
+
+/// Seen from the other side.
+fn turned(src: &Canvas) -> Canvas {
+    let mut out = Canvas::new(SIZE, HEIGHT);
+    for y in 0..HEIGHT {
+        for x in 0..SIZE {
+            out.px[(y * SIZE + x) as usize] = src.get(2 * FEET_X - 1 - x, y);
+        }
+    }
+    out
+}
+
+/// Draws the body, clothes, hair and weapon in one pose.
+fn draw_pose(look: &Appearance, pal: &Pal, weapon: Option<Weapon>, p: &Pose) -> Canvas {
+    let r = build_rig(p, look.feminine());
     let mut out = Canvas::new(SIZE, HEIGHT);
     let new = || Canvas::new(SIZE, HEIGHT);
+
+    let wd = dir(r.fa.fore_deg + p.weapon);
+    let mut wc = new();
+    if let Some(w) = weapon {
+        draw_weapon(&mut wc, w, &r.fa, wd, &r.ba, p);
+    }
+    let mut wcs = wc.clone();
+    cel(&mut wcs);
+    let weapon_layer = wcs.outlined(INK);
+    // A weapon resting on the shoulder, or wound up behind the head, goes
+    // behind everything so it never crosses the face.
+    let over_shoulder = wd.0 < -0.12 && wd.1 < 0.1 && weapon != Some(Weapon::HandCannon);
+    if over_shoulder {
+        out.draw(&weapon_layer, 0, 0);
+    }
 
     // 0. Cloaks and packs behind everything (wings go over the back hair)
     let winged = matches!(look.back, 3 | 5 | 6);
     if look.back != 0 && !winged {
         let mut c = new();
-        draw_back(&mut c, &look, &pal, &r, &p);
+        draw_back(&mut c, look, pal, &r, p);
         stamp(&mut out, c, 0.0);
     }
     // 1. Hair behind the body
     {
         let mut c = new();
-        back_hair(&mut c, &look, &r, &pal, &p);
+        back_hair(&mut c, look, &r, pal, p);
         if winged {
             stamp(&mut out, c, 0.0);
             c = new();
-            draw_back(&mut c, &look, &pal, &r, &p);
+            draw_back(&mut c, look, pal, &r, p);
         }
         if look.top == 3 {
             // hood resting on the back
@@ -783,7 +948,7 @@ pub fn render(look: &Appearance, weapon: Option<Weapon>, anim: Anim, frame: u8) 
             c.rect((bag.0 - 3.5).round() as i32, (bag.1 - 3.0).round() as i32, 7, 2, rgb(120, 78, 44));
         }
         if look.top == 6 {
-            let scarf = scarf_color(&look);
+            let scarf = scarf_color(look);
             let n = r.t(-2.0, 15.0);
             let tail = (n.0 - 8.0 - p.hair_trail * 4.0, n.1 + 4.0 - p.hair_lift * 5.0);
             c.taper(n, tail, 4.0, 2.0, scarf);
@@ -793,17 +958,17 @@ pub fn render(look: &Appearance, weapon: Option<Weapon>, anim: Anim, frame: u8) 
     // 2. Back arm (far side, dimmed)
     {
         let mut c = new();
-        draw_arm(&mut c, &look, &pal, &r.ba, true);
+        draw_arm(&mut c, look, pal, &r.ba, true);
         if weapon == Some(Weapon::TwinDaggers) {
-            dagger(&mut c, r.ba.hand, dir(r.ba.fore_deg + p.back_weapon));
+            dagger(&mut Hd { c: &mut c, o: r.ba.hand, k: weapon_scale(Weapon::TwinDaggers) }, r.ba.hand, dir(r.ba.fore_deg + p.back_weapon));
         }
         if weapon == Some(Weapon::DualPistols) {
-            pistol(&mut c, r.ba.hand, dir(r.ba.fore_deg + p.back_weapon - 50.0));
+            pistol(&mut Hd { c: &mut c, o: r.ba.hand, k: weapon_scale(Weapon::DualPistols) }, r.ba.hand, dir(r.ba.fore_deg + p.back_weapon));
         }
         if weapon == Some(Weapon::CosmicOrbs) {
             let h = r.ba.hand;
-            c.disc(h.0 - 2.0, h.1 - 5.0, 2.6, rgb(200, 150, 255));
-            c.set(h.0.round() as i32 - 3, h.1.round() as i32 - 6, rgb(255, 255, 255));
+            c.disc(h.0 - 1.0, h.1 - 5.5, 4.0, rgb(200, 150, 255));
+            c.disc(h.0 - 2.0, h.1 - 6.5, 1.3, rgb(255, 255, 255));
         }
         if weapon == Some(Weapon::Gauntlets) {
             gauntlet(&mut c, r.ba.hand);
@@ -813,101 +978,75 @@ pub fn render(look: &Appearance, weapon: Option<Weapon>, anim: Anim, frame: u8) 
     // 3. Back leg
     {
         let mut c = new();
-        draw_leg(&mut c, &look, &pal, &r.bl);
+        draw_leg(&mut c, look, pal, &r.bl);
         stamp(&mut out, c, 0.18);
     }
     // 4. Torso (body, underwear, top, waistband)
     {
         let mut c = new();
-        draw_torso(&mut c, &look, &pal, &r);
+        draw_torso(&mut c, look, pal, &r);
         stamp(&mut out, c, 0.0);
     }
     // 5. Front leg
     {
         let mut c = new();
-        draw_leg(&mut c, &look, &pal, &r.fl);
+        draw_leg(&mut c, look, pal, &r.fl);
         stamp(&mut out, c, 0.0);
     }
     // 6. Skirts / robe hems hang over both legs and follow them
-    if let Some(c) = draw_skirt(&look, &pal, &r) {
+    if let Some(c) = draw_skirt(look, pal, &r) {
         stamp(&mut out, c, 0.0);
     }
-    // 6b. Shield on the far arm: over the body so it can be seen, but
-    // under the head so it never covers the face.
-    if weapon == Some(Weapon::SwordShield) {
+    // 6b. Shield on the far arm: over the body so it can be seen. At rest it
+    // stays under the head so it never covers the face; thrust forward, it
+    // is drawn over everything (step 8).
+    let shield_layer = matches!(weapon, Some(Weapon::SwordShield) | Some(Weapon::Greatshield)).then(|| {
         let mut c = new();
-        let h = r.ba.hand;
-        shield(&mut c, (h.0 + 2.0, h.1 - 1.0));
-        stamp(&mut out, c, 0.10);
-    }
-    if weapon == Some(Weapon::Greatshield) {
-        let mut c = new();
-        let h = r.ba.hand;
-        greatshield(&mut c, (h.0 + 3.0, h.1 - 2.0));
-        stamp(&mut out, c, 0.10);
+        let h = add(r.ba.hand, dir(r.ba.fore_deg), 2.5);
+        if weapon == Some(Weapon::SwordShield) {
+            shield(&mut c, (h.0 + 3.5, h.1 + 3.5));
+        } else {
+            greatshield(&mut c, (h.0 + 4.0, h.1 + 3.0));
+        }
+        c
+    });
+    let bash = r.ba.hand.0 > r.ba.sh.0 + 9.0;
+    if let (Some(c), false) = (&shield_layer, bash) {
+        stamp(&mut out, c.clone(), 0.0);
     }
     // 7. Head + hair (one outline), then the face
     {
         let mut c = new();
         {
             let mut h = Hd { c: &mut c, o: r.head, k: HEAD_K };
-            draw_head(&mut h, &pal, r.head);
-            front_hair(&mut h, &look, &pal, &r, &p);
+            draw_head(&mut h, pal, r.head);
+            front_hair(&mut h, look, pal, &r, p);
             if look.hat != 0 {
-                draw_hat(&mut h, &look, &pal, r.head, &p);
+                draw_hat(&mut h, look, pal, r.head, p);
             }
         }
         stamp(&mut out, c, 0.0);
-        draw_face(&mut out, &pal, look.face, r.head, &p);
-        hair_shine(&mut out, &look, &pal, r.head);
+        draw_face(&mut out, pal, look.face, r.head, p);
+        hair_shine(&mut out, look, pal, r.head);
+    }
+    // 8. A shield held out in front
+    if let (Some(c), true) = (shield_layer, bash) {
+        stamp(&mut out, c, 0.0);
     }
     // 9. Front arm + weapon
     {
-        let wd = dir(r.fa.fore_deg + p.weapon);
-        let mut wc = new();
-        if let Some(w) = weapon {
-            draw_weapon(&mut wc, w, &r.fa, wd, &r.ba, &p);
-        }
-        let mut wcs = wc.clone();
-        cel(&mut wcs);
-        let weapon_layer = wcs.outlined(INK);
         let behind = matches!(weapon, Some(Weapon::Bow) | Some(Weapon::Greatbow));
-        if behind {
+        if behind && !over_shoulder {
             out.draw(&weapon_layer, 0, 0);
         }
         let mut c = new();
-        draw_arm(&mut c, &look, &pal, &r.fa, false);
+        draw_arm(&mut c, look, pal, &r.fa, false);
         if matches!(weapon, Some(Weapon::Gauntlets) | Some(Weapon::Nunchucks)) {
             gauntlet(&mut c, r.fa.hand);
         }
         stamp(&mut out, c, 0.0);
-        if !behind {
+        if !behind && !over_shoulder {
             out.draw(&weapon_layer, 0, 0);
-        }
-    }
-    // 10. Motion swoosh
-    if let Some(sw) = p.swoosh {
-        let (a0, a1, at) = (sw.from, sw.to, sw.at);
-        let (center, reach) = match at {
-            SwooshAt::Shoulder => (
-                r.fa.sh,
-                match weapon {
-                    Some(Weapon::Greatsword) | Some(Weapon::Kusarigama) => 34.0,
-                    Some(Weapon::WarStaff) | Some(Weapon::Katana) => 32.0,
-                    Some(Weapon::SwordShield) | Some(Weapon::Staff) | Some(Weapon::Greatshield) => 30.0,
-                    Some(Weapon::TwinDaggers) | Some(Weapon::Nunchucks) => 24.0,
-                    _ => 19.0,
-                },
-            ),
-            SwooshAt::Hip => (r.fl.hip, 27.0),
-        };
-        let steps = 18;
-        for i in 0..=steps {
-            let t = i as f32 / steps as f32;
-            let a = a0 + (a1 - a0) * t;
-            let pnt = add(center, dir(a), reach);
-            let w = 0.6 + 1.6 * t;
-            out.disc(pnt.0, pnt.1, w, [255, 255, 255, (110.0 + 130.0 * t) as u8]);
         }
     }
     out
@@ -1368,8 +1507,8 @@ const HEAD_K: f32 = 1.78;
 /// See `strand`.
 const HAIR_LEN_K: f32 = 0.78;
 
-/// Draws head-relative shapes scaled up by `k` around the head centre `o`,
-/// so the head and every hairstyle grow together.
+/// Draws shapes scaled up by `k` around the spot `o`: the head centre, so
+/// the head and every hairstyle grow together, or the hand, for weapons.
 struct Hd<'a> {
     c: &'a mut Canvas,
     o: P2,
@@ -1399,6 +1538,18 @@ impl<'a> Hd<'a> {
     fn rect(&mut self, x: i32, y: i32, w: i32, h: i32, col: Px) {
         let (x, y, w, h) = (x as f32, y as f32, w as f32, h as f32);
         self.poly(&[(x, y), (x + w, y), (x + w, y + h), (x, y + h)], col);
+    }
+    fn capsule(&mut self, a: P2, b: P2, w: f32, col: Px) {
+        let (a, b) = (self.p(a), self.p(b));
+        self.c.capsule(a, b, w * self.k, col);
+    }
+    fn linef(&mut self, a: P2, b: P2, col: Px) {
+        let (a, b) = (self.p(a), self.p(b));
+        self.c.linef(a, b, col);
+    }
+    /// Where a real canvas spot is before scaling.
+    fn unscaled(&self, (x, y): P2) -> P2 {
+        (self.o.0 + (x - self.o.0) / self.k, self.o.1 + (y - self.o.1) / self.k)
     }
     fn set(&mut self, x: i32, y: i32, col: Px) {
         let q = self.p((x as f32 + 0.5, y as f32 + 0.5));
@@ -2041,8 +2192,23 @@ fn steel() -> Px {
     rgb(210, 220, 236)
 }
 
-fn draw_weapon(c: &mut Canvas, w: Weapon, a: &Arm, d: P2, back: &Arm, p: &Pose) {
+/// How much bigger than life each weapon is drawn: a chibi hero with a
+/// normal-sized weapon looks unarmed.
+fn weapon_scale(w: Weapon) -> f32 {
+    match w {
+        Weapon::Club | Weapon::Stick | Weapon::WoodSword => 1.2,
+        Weapon::Greatsword => 1.42,
+        Weapon::TwinDaggers => 1.45,
+        Weapon::Kusarigama | Weapon::Nunchucks | Weapon::Cards | Weapon::CosmicOrbs => 1.5,
+        Weapon::DualPistols | Weapon::HandCannon | Weapon::Crossbow => 1.4,
+        Weapon::Staff | Weapon::WarStaff | Weapon::OmniRifle => 1.25,
+        _ => 1.3,
+    }
+}
+
+fn draw_weapon(canvas: &mut Canvas, w: Weapon, a: &Arm, d: P2, back: &Arm, p: &Pose) {
     let hand = add(a.hand, dir(a.fore_deg), 0.8);
+    let c = &mut Hd { c: canvas, o: hand, k: weapon_scale(w) };
     match w {
         Weapon::SwordShield => {
             let guard = add(hand, d, 2.0);
@@ -2107,8 +2273,8 @@ fn draw_weapon(c: &mut Canvas, w: Weapon, a: &Arm, d: P2, back: &Arm, p: &Pose) 
             for i in 0..pts.len() - 1 {
                 c.capsule(pts[i], pts[i + 1], 2.2, wood);
             }
-            let drawn = p.back_arm.bend > 120.0;
-            let nock = if drawn { add(back.hand, dir(back.fore_deg), 0.8) } else { add(hand, d, -1.0) };
+            let drawn = p.draw || p.back_arm.bend > 120.0;
+            let nock = if drawn { c.unscaled(add(back.hand, dir(back.fore_deg), 0.8)) } else { add(hand, d, -1.0) };
             c.linef(pts[0], nock, rgb(238, 238, 238));
             c.linef(nock, pts[10], rgb(238, 238, 238));
             if drawn {
@@ -2123,7 +2289,7 @@ fn draw_weapon(c: &mut Canvas, w: Weapon, a: &Arm, d: P2, back: &Arm, p: &Pose) 
             c.set(tip.0.round() as i32 - 1, tip.1.round() as i32 - 1, rgb(255, 255, 255));
         }
         // ------------------------------------------------------------ 0.15.0
-        Weapon::DualPistols => pistol(c, hand, add_angle(d, -50.0)),
+        Weapon::DualPistols => pistol(c, hand, d),
         Weapon::Greatsword => {
             // a broad two-hander: wide blade, long grip, heavy crossguard
             let perp = (d.1, -d.0);
@@ -2226,8 +2392,8 @@ fn draw_weapon(c: &mut Canvas, w: Weapon, a: &Arm, d: P2, back: &Arm, p: &Pose) 
             }
             c.disc(pts[0].0, pts[0].1, 1.6, rgb(214, 170, 70));
             c.disc(pts[12].0, pts[12].1, 1.6, rgb(214, 170, 70));
-            let drawn = p.back_arm.bend > 120.0;
-            let nock = if drawn { add(back.hand, dir(back.fore_deg), 0.8) } else { add(hand, d, -1.0) };
+            let drawn = p.draw || p.back_arm.bend > 120.0;
+            let nock = if drawn { c.unscaled(add(back.hand, dir(back.fore_deg), 0.8)) } else { add(hand, d, -1.0) };
             c.linef(pts[0], nock, rgb(238, 238, 238));
             c.linef(nock, pts[12], rgb(238, 238, 238));
             if drawn {
@@ -2259,15 +2425,16 @@ fn draw_weapon(c: &mut Canvas, w: Weapon, a: &Arm, d: P2, back: &Arm, p: &Pose) 
         }
         Weapon::HandCannon => {
             // a stubby, thick-barrelled cannon with brass bands
-            let back_end = add(hand, d, -3.0);
-            let muzzle = add(hand, d, 12.0);
-            c.capsule(back_end, muzzle, 3.4, rgb(70, 72, 84));
-            for k in [1.0f32, 7.0] {
+            let perp = (d.1, -d.0);
+            c.taper(add(hand, d, -4.0), add(hand, d, 11.0), 5.4, 6.8, rgb(84, 90, 112));
+            c.disc(add(hand, d, -4.0).0, add(hand, d, -4.0).1, 2.7, rgb(84, 90, 112));
+            c.linef(add(add(hand, d, -2.0), perp, 1.6), add(add(hand, d, 9.0), perp, 2.0), rgb(164, 174, 200));
+            for k in [0.0f32, 6.0, 11.0] {
                 let q = add(hand, d, k);
-                c.disc(q.0, q.1, 3.6, rgb(200, 160, 70));
+                c.capsule(add(q, perp, -3.4), add(q, perp, 3.4), 1.7, rgb(224, 176, 74));
             }
-            c.disc(muzzle.0, muzzle.1, 3.9, rgb(50, 50, 58));
-            c.disc(muzzle.0, muzzle.1, 1.8, rgb(20, 20, 24));
+            let mouth = add(hand, d, 11.8);
+            c.capsule(add(mouth, perp, -1.8), add(mouth, perp, 1.8), 1.4, rgb(24, 24, 32));
         }
         Weapon::OmniRifle => {
             // a long rifle with a scope and a glowing core
@@ -2287,41 +2454,47 @@ fn add_angle(d: P2, deg: f32) -> P2 {
     (d.0 * co - d.1 * s, d.0 * s + d.1 * co)
 }
 
-fn pistol(c: &mut Canvas, hand: P2, d: P2) {
-    // barrel forward, grip down into the hand
-    let perp = (d.1, -d.0);
-    let muzzle = add(add(hand, d, 8.0), perp, -2.0);
-    let breech = add(hand, perp, -2.0);
-    c.capsule(breech, muzzle, 1.5, rgb(64, 64, 76));
-    c.capsule(hand, add(hand, perp, -2.4), 1.4, rgb(120, 76, 44));
-    c.set(muzzle.0.round() as i32, muzzle.1.round() as i32, rgb(210, 220, 236));
-    let cyl = add(add(hand, d, 2.0), perp, -2.0);
-    c.disc(cyl.0, cyl.1, 1.4, rgb(214, 170, 70));
+fn pistol(c: &mut Hd, hand: P2, d: P2) {
+    // a long-barrelled revolver, held by the grip with the barrel on top
+    let top = (d.1, -d.0);
+    let breech = add(add(hand, d, -1.5), top, 2.2);
+    let muzzle = add(breech, d, 10.5);
+    c.capsule(breech, muzzle, 1.7, rgb(74, 76, 92));
+    c.linef(add(breech, top, 0.6), add(muzzle, top, 0.6), rgb(170, 178, 200));
+    c.capsule(add(hand, d, -0.5), add(add(hand, d, -1.8), top, -2.6), 1.6, rgb(140, 84, 46));
+    let cyl = add(breech, d, 3.2);
+    c.disc(cyl.0, cyl.1, 1.9, rgb(214, 170, 70));
+    c.disc(muzzle.0, muzzle.1, 1.3, rgb(50, 50, 60));
 }
 
 fn greatshield(c: &mut Canvas, at: P2) {
     // a tall tower shield with a gold cross
-    c.ellipse(at.0, at.1, 6.6, 9.4, rgb(150, 150, 168));
-    c.ellipse(at.0, at.1, 5.4, 8.2, rgb(230, 230, 240));
-    c.rect(at.0.round() as i32 - 1, at.1.round() as i32 - 6, 2, 12, rgb(220, 180, 70));
-    c.rect(at.0.round() as i32 - 4, at.1.round() as i32 - 2, 8, 2, rgb(220, 180, 70));
+    let (x, y) = at;
+    let plate = |g: f32| [(x - 8.0 + g, y - 11.0 + g), (x + 8.0 - g, y - 11.0 + g), (x + 8.0 - g, y + 6.0 - g * 0.6), (x, y + 13.0 - g), (x - 8.0 + g, y + 6.0 - g * 0.6)];
+    c.poly(&plate(0.0), rgb(214, 172, 66));
+    c.poly(&plate(2.0), rgb(232, 234, 244));
+    let gold = rgb(226, 184, 74);
+    c.rect(x.round() as i32 - 1, y.round() as i32 - 8, 3, 17, gold);
+    c.rect(x.round() as i32 - 5, y.round() as i32 - 4, 11, 3, gold);
 }
 
-fn dagger(c: &mut Canvas, hand: P2, d: P2) {
+fn dagger(c: &mut Hd, hand: P2, d: P2) {
     let tip = add(hand, d, 11.0);
     c.taper(add(hand, d, 1.5), tip, 2.8, 1.0, steel());
     c.disc(hand.0, hand.1, 1.7, rgb(110, 60, 140));
 }
 
 fn gauntlet(c: &mut Canvas, hand: P2) {
-    c.disc(hand.0, hand.1, 2.9, rgb(74, 96, 150));
-    c.set(hand.0.round() as i32 + 1, hand.1.round() as i32 - 1, rgb(240, 204, 90));
+    c.disc(hand.0, hand.1, 4.3, rgb(74, 100, 168));
+    c.disc(hand.0 + 1.4, hand.1 - 0.2, 2.4, rgb(112, 146, 214));
+    c.rect(hand.0.round() as i32, hand.1.round() as i32 - 3, 2, 2, rgb(250, 214, 96));
 }
 
 fn shield(c: &mut Canvas, at: P2) {
-    c.ellipse(at.0, at.1, 5.0, 6.6, rgb(132, 82, 46));
-    c.ellipse(at.0, at.1, 3.8, 5.4, rgb(70, 112, 178));
-    c.disc(at.0, at.1, 1.6, rgb(232, 196, 90));
+    c.ellipse(at.0, at.1, 7.6, 9.4, rgb(206, 160, 66));
+    c.ellipse(at.0, at.1, 6.0, 7.8, rgb(64, 112, 190));
+    c.ellipse(at.0 - 1.4, at.1 - 2.0, 2.6, 3.6, rgb(104, 156, 226));
+    c.disc(at.0, at.1, 2.2, rgb(242, 206, 98));
 }
 
 // =================================================================== defeated pose
@@ -2368,17 +2541,36 @@ pub fn frame_for_loop(anim: Anim, t: f32) -> u8 {
     }
 }
 
-/// The order idle frames play in (also written into the sprite-sheet JSON).
-pub const IDLE_ORDER: [u8; 12] = [0, 1, 2, 1, 0, 1, 2, 1, 0, 1, 2, 3];
+/// The order idle frames play in (also written into the sprite-sheet JSON):
+/// breathing, a blink, more breathing, then the class's own little habit.
+pub const IDLE_ORDER: [u8; 32] =
+    [0, 1, 2, 1, 0, 1, 2, 1, 0, 1, 2, 3, 0, 1, 2, 1, 0, 1, 2, 1, 0, 3, 4, 5, 5, 6, 6, 5, 6, 6, 7, 0];
 
 /// Frame index of an attack from its phase.
-pub fn attack_frame(phase: galebound_core::sim::AttackPhase, phase_progress: f32) -> u8 {
+pub fn attack_frame(phase: galebound_core::sim::AttackPhase, t: f32) -> u8 {
     use galebound_core::sim::AttackPhase::*;
     match phase {
-        Startup => 0,
-        Active => 1,
-        Recovery => if phase_progress < 0.5 { 2 } else { 3 },
+        Startup => if t < 0.3 { 0 } else if t < 0.8 { 1 } else { 2 },
+        Active => if t < 0.6 { moves::HIT_FRAME } else { 4 },
+        Recovery => if t < 0.4 { 5 } else if t < 0.75 { 6 } else { 7 },
     }
+}
+
+/// The same for abilities that hit several times: the hit and its
+/// follow-through take turns, so every hit is a new swing.
+pub fn multi_hit_frame(t: f32, hits: u8) -> u8 {
+    let beat = t.clamp(0.0, 0.999) * hits as f32;
+    match (beat as u32 % 2, beat.fract() < 0.65) {
+        (0, true) => moves::HIT_FRAME,
+        (_, false) => 4,
+        _ => 5,
+    }
+}
+
+/// The frame of an attack animation that is just played through once.
+pub fn attack_frame_at(t: f32) -> u8 {
+    const ENDS: [f32; 7] = [0.1, 0.24, 0.3, 0.48, 0.56, 0.74, 0.87];
+    ENDS.iter().position(|&e| t < e).unwrap_or(7) as u8
 }
 
 #[cfg(test)]
@@ -2387,69 +2579,157 @@ mod tests {
     use galebound_core::appearance::SLOTS;
     use galebound_core::classes::EVERY_CLASS;
 
-    const MOTIONS: [Motion; 15] = [
-        Motion::Jab, Motion::Thrust, Motion::Sweep, Motion::Uppercut, Motion::Spin, Motion::Spike, Motion::Slam, Motion::Kick,
-        Motion::Cast, Motion::Shoot, Motion::Dive, Motion::Rise, Motion::Throw, Motion::Stomp, Motion::Flurry,
-    ];
+    use crate::moves::motion_for;
+    use crate::online::MOTIONS;
+    use galebound_core::classes::{AttackKind, ClassId};
+    use galebound_core::jobs::{Job, ALL_JOBS};
 
     fn all_anims() -> Vec<Anim> {
-        let mut v = vec![Anim::Idle, Anim::Battle, Anim::Run, Anim::JumpUp, Anim::Fall, Anim::Dodge, Anim::Hurt, Anim::Dead, Anim::Talk, Anim::Block];
+        let mut v = vec![Anim::Idle, Anim::Battle, Anim::Run, Anim::JumpUp, Anim::Fall, Anim::AirJump, Anim::Dodge, Anim::Hurt, Anim::Dead, Anim::Talk, Anim::Block];
         for m in MOTIONS {
             v.push(Anim::Attack(m));
         }
         v
     }
 
-    /// Every cosmetic option x weapon x animation frame renders, stays inside
-    /// the canvas and has a body.
+    /// Everything somebody holding this weapon can be seen doing.
+    fn anims_of(w: Option<Weapon>) -> Vec<Anim> {
+        let mut v = vec![Anim::Idle, Anim::Battle, Anim::Run, Anim::JumpUp, Anim::Fall, Anim::AirJump, Anim::Dodge, Anim::Hurt, Anim::Dead, Anim::Talk, Anim::Block];
+        for m in moves_of(w) {
+            v.push(Anim::Attack(m));
+        }
+        v
+    }
+
+    /// Every attack and ability move of the classes that use this weapon.
+    fn moves_of(w: Option<Weapon>) -> Vec<Motion> {
+        let mut v = Vec::new();
+        let mut put = |m: Motion| {
+            if !v.contains(&m) {
+                v.push(m);
+            }
+        };
+        for (class, job) in owners() {
+            let held = job.map(|j| j.info().weapon).unwrap_or(class.info().weapon);
+            if w.is_some_and(|w| w != held) {
+                continue;
+            }
+            for k in EVERY_KIND {
+                put(motion_for(class, job, k));
+            }
+            for s in galebound_core::skills::SKILLS.iter().filter(|s| s.class == class && (s.job.is_none() || s.job == job)) {
+                if let Some(m) = crate::moves::skill_motion(s.id) {
+                    put(m);
+                }
+            }
+        }
+        v
+    }
+
+    /// Every class, and every advanced class with the class it grows from.
+    fn owners() -> Vec<(ClassId, Option<Job>)> {
+        EVERY_CLASS.iter().map(|&c| (c, None)).chain(ALL_JOBS.iter().map(|&j| (j.info().base, Some(j)))).collect()
+    }
+
+    const EVERY_KIND: [AttackKind; 11] = {
+        use AttackKind::*;
+        [LightNeutral, LightSide, LightDown, AirNeutral, AirSide, AirDown, HeavyNeutral, HeavySide, HeavyDown, AirHeavyNeutral, AirHeavyDown]
+    };
+
+    /// Reports drawings that touch the edge of the canvas (and so get cut off).
+    fn check_inside(c: &Canvas, what: impl FnOnce() -> String, bad: &mut Vec<String>) {
+        let b = c.bounds().expect("sprite is empty");
+        if !(b.0 > 0 && b.1 > 0 && b.2 < SIZE - 1 && b.3 < HEIGHT - 1) {
+            bad.push(format!("{} touches edge {:?}", what(), b));
+        }
+        assert!(c.px.iter().filter(|p| p[3] > 0).count() > 300, "sprite too sparse");
+    }
+
+    /// Runs `check` over the list on every processor core.
+    fn in_parallel<T: Sync>(list: &[T], check: impl Fn(&T, &mut Vec<String>) + Sync) {
+        let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
+        let bad: Vec<String> = std::thread::scope(|sc| {
+            let jobs: Vec<_> = (0..cores)
+                .map(|i| {
+                    let check = &check;
+                    sc.spawn(move || {
+                        let mut bad = Vec::new();
+                        for t in list.iter().skip(i).step_by(cores) {
+                            check(t, &mut bad);
+                        }
+                        bad
+                    })
+                })
+                .collect();
+            jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
+        });
+        assert!(bad.is_empty(), "{} drawings don't fit:\n{}", bad.len(), bad.join("\n"));
+    }
+
+    /// Every weapon, in every animation its owner has, stays inside the
+    /// canvas and has a body.
     #[test]
-    fn all_combinations_render_inside_canvas() {
-        let weapons: Vec<Option<Weapon>> = std::iter::once(None)
-            .chain(EVERY_CLASS.iter().map(|c| Some(c.info().weapon)))
-            .chain(galebound_core::jobs::ALL_JOBS.iter().map(|j| Some(j.info().weapon)))
-            .chain([Some(Weapon::Club), Some(Weapon::WoodSword)])
-            .collect();
+    fn every_move_fits_inside_the_canvas() {
+        let mut weapons: Vec<Option<Weapon>> = owners().iter().map(|(c, j)| Some(j.map(|j| j.info().weapon).unwrap_or(c.info().weapon))).collect();
+        weapons.extend([None, Some(Weapon::Club), Some(Weapon::WoodSword)]);
+        in_parallel(&weapons, |&w, bad| {
+            for body in 0..2u8 {
+                let look = Appearance { body, hair: 6, top: 1, bottom: 1, ..Default::default() };
+                for a in anims_of(w) {
+                    for f in 0..a.frames() {
+                        check_inside(&render(&look, w, a, f), || format!("{:?} {:?} f{} body {}", w, a, f, body), bad);
+                    }
+                }
+            }
+        });
+    }
+
+    /// Every cosmetic option, in every animation, stays inside the canvas.
+    #[test]
+    fn every_look_fits_inside_the_canvas() {
+        let mut looks = Vec::new();
         for &slot in SLOTS {
             for v in 0..slot.count() {
                 for body in 0..2u8 {
                     let mut look = Appearance { body, top: 1, bottom: 1, ..Default::default() };
                     look.set(slot, v as u8);
-                    for &w in &weapons {
-                        for a in all_anims() {
-                            for f in 0..a.frames() {
-                                let c = render(&look, w, a, f);
-                                let b = c.bounds().expect("sprite is empty");
-                                assert!(b.0 > 0 && b.1 > 0 && b.2 < SIZE - 1 && b.3 < HEIGHT - 1, "{:?}={} {:?} {:?} f{} touches edge {:?}", slot, v, w, a, f, b);
-                                let filled = c.px.iter().filter(|p| p[3] > 0).count();
-                                assert!(filled > 300, "sprite too sparse");
-                            }
-                        }
-                    }
+                    looks.push(look);
                 }
             }
         }
+        in_parallel(&looks, |look, bad| {
+            for a in all_anims() {
+                // the poses at rest and at full stretch
+                for f in (1..a.frames().max(2)).step_by(2) {
+                    let f = f % a.frames();
+                    check_inside(&render(look, Some(Weapon::TwinDaggers), a, f), || format!("{:?} {:?} f{}", look, a, f), bad);
+                }
+            }
+        });
     }
 
     /// Every hat and back item, in every animation, stays inside the canvas.
     #[test]
     fn hats_and_backs_fit() {
+        let mut looks = Vec::new();
         for h in 0..galebound_core::appearance::HATS.len() as u8 {
             for b in 0..galebound_core::appearance::BACKS.len() as u8 {
                 if h != 0 && b != 0 && h != b {
                     continue;
                 }
                 for body in 0..2u8 {
-                    let look = Appearance { body, hair: 0, top: 1, bottom: 1, hat: h, back: b, ..Default::default() };
-                    for a in all_anims() {
-                        for f in 0..a.frames() {
-                            let c = render(&look, Some(Weapon::Staff), a, f);
-                            let bb = c.bounds().expect("sprite is empty");
-                            assert!(bb.0 > 0 && bb.1 > 0 && bb.2 < SIZE - 1 && bb.3 < HEIGHT - 1, "hat {} back {} {:?} f{} touches edge {:?}", h, b, a, f, bb);
-                        }
-                    }
+                    looks.push(Appearance { body, hair: 0, top: 1, bottom: 1, hat: h, back: b, ..Default::default() });
                 }
             }
         }
+        in_parallel(&looks, |look, bad| {
+            for a in all_anims() {
+                for f in (1..a.frames().max(2)).step_by(2) {
+                    let f = f % a.frames();
+                    check_inside(&render(look, None, a, f), || format!("hat {} back {} {:?} f{}", look.hat, look.back, a, f), bad);
+                }
+            }
+        });
     }
 
     /// Every weapon that has one, for the stance tests below.
@@ -2465,7 +2745,7 @@ mod tests {
         for w in STANCE_WEAPONS {
             for (i, s) in stance_set(w).iter().enumerate() {
                 for &fem in &[false, true] {
-                    let p = stance_pose(w, &posed(w, s), &crate::poses::STAND, fem);
+                    let p = stance_pose(&posed(w, s), &crate::poses::STAND, fem);
                     for (what, l) in [("knee", p.front_leg), ("back knee", p.back_leg)] {
                         assert!(l.bend >= 0.0 && l.bend <= 160.0, "{:?} stance {} ({}): {} bends {}", w, i, s.name, what, l.bend);
                     }
@@ -2481,12 +2761,12 @@ mod tests {
     #[test]
     fn stances_stand_on_the_ground() {
         for w in STANCE_WEAPONS {
-            for a in std::iter::once(Anim::Battle).chain(MOTIONS.iter().map(|&m| Anim::Attack(m))) {
-                for f in 0..a.frames() {
+            for a in std::iter::once(Anim::Battle).chain(MOTIONS.iter().filter(|&&m| crate::moves::keys(m).is_none()).map(|&m| Anim::Attack(m))) {
+                for f in 0..4 {
                     if stance_for(w, a, f).is_none() {
                         continue;
                     }
-                    let p = final_pose(&Appearance::default(), Some(w), a, f);
+                    let p = shared_pose(&Appearance::default(), Some(w), a, f);
                     let r = build_rig(&p, false);
                     let lowest = lowest_point(&r.fl).max(lowest_point(&r.bl));
                     assert!((lowest - FEET_Y as f32).abs() < 2.5 + p.lift.abs(), "{:?} {:?} f{}: lowest foot at {} but the ground is {}", w, a, f, lowest, FEET_Y);
@@ -2495,41 +2775,71 @@ mod tests {
         }
     }
 
-    /// Standing and running poses keep a foot on the ground line.
+    /// Standing, running and grounded moves keep a foot on the ground line.
     #[test]
     fn feet_are_planted() {
-        for a in [Anim::Idle, Anim::Run, Anim::Talk, Anim::Attack(Motion::Jab), Anim::Attack(Motion::Kick)] {
-            for f in 0..a.frames() {
-                for w in [None, Some(Weapon::Gauntlets), Some(Weapon::SwordShield)] {
-                    let p = pose_for(a, f, w);
+        for (class, job) in owners() {
+            let w = Some(job.map(|j| j.info().weapon).unwrap_or(class.info().weapon));
+            for a in anims_of(w) {
+                if matches!(a, Anim::JumpUp | Anim::Fall | Anim::AirJump | Anim::Dead) {
+                    continue;
+                }
+                for f in 0..a.frames() {
+                    let p = final_pose(&Appearance::default(), w, a, f);
+                    if p.plant == Plant::Air || p.spin != 0.0 {
+                        continue;
+                    }
                     let r = build_rig(&p, false);
                     let lowest = lowest_point(&r.fl).max(lowest_point(&r.bl));
-                    assert!((lowest - FEET_Y as f32).abs() < 1.6 + p.lift, "{:?} f{} foot at {}", a, f, lowest);
+                    assert!((lowest - FEET_Y as f32).abs() < 2.5 + p.lift.abs(), "{:?} {:?} f{} foot at {}", w, a, f, lowest);
                 }
             }
         }
+    }
+
+    /// A weapon resting on the floor rests on it, not in it.
+    #[test]
+    fn weapons_rest_on_the_ground() {
+        let mut bad = Vec::new();
+        for (class, job) in owners() {
+            let w = Some(job.map(|j| j.info().weapon).unwrap_or(class.info().weapon));
+            for a in [Anim::Idle, Anim::Battle, Anim::Run] {
+                for f in 0..a.frames() {
+                    let low = render(&Appearance::default(), w, a, f).bounds().unwrap().3;
+                    if low > FEET_Y + if a == Anim::Run { 5 } else { 2 } {
+                        bad.push(format!("{:?} {:?} f{} reaches y {}", w.unwrap(), a, f, low));
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
     }
 
     /// Joints bend the anatomically correct way in every pose.
     #[test]
     fn joint_limits() {
-        for a in all_anims() {
-            for f in 0..a.frames() {
-                let p = pose_for(a, f, None);
-                for leg in [p.front_leg, p.back_leg] {
-                    assert!(leg.bend >= 0.0 && leg.bend <= 160.0, "{:?} knee {}", a, leg.bend);
-                }
-                for arm in [p.front_arm, p.back_arm] {
-                    assert!(arm.bend >= 0.0 && arm.bend <= 165.0, "{:?} elbow {}", a, arm.bend);
+        for (class, job) in owners() {
+            let w = Some(job.map(|j| j.info().weapon).unwrap_or(class.info().weapon));
+            for a in anims_of(w) {
+                for f in 0..a.frames() {
+                    let p = final_pose(&Appearance::default(), w, a, f);
+                    for leg in [p.front_leg, p.back_leg] {
+                        assert!(leg.bend >= 0.0 && leg.bend <= 160.0, "{:?} {:?} f{} knee {}", w, a, f, leg.bend);
+                    }
+                    for arm in [p.front_arm, p.back_arm] {
+                        assert!(arm.bend >= 0.0 && arm.bend <= 165.0, "{:?} {:?} f{} elbow {}", w, a, f, arm.bend);
+                    }
                 }
             }
         }
     }
 
-    /// Where a strike visibly lands: the tip of the weapon (or fist), or
-    /// the foot for kicks and sweeps. In world units from the body's middle.
+    /// Where a strike visibly lands: the tip of the weapon (or fist), the
+    /// foot for kicks and sweeps, or the shield for bashes. In world units
+    /// from the body's middle.
     fn strike_point(look: &Appearance, w: Option<Weapon>, m: Motion) -> P2 {
-        let p = final_pose(look, w, Anim::Attack(m), 1);
+        use Motion::*;
+        let p = final_pose(look, w, Anim::Attack(m), crate::moves::HIT_FRAME);
         let r = build_rig(&p, look.feminine());
         let reach = match w {
             Some(Weapon::SwordShield) => 21.0,
@@ -2538,40 +2848,52 @@ mod tests {
             Some(Weapon::WoodSword) => 18.0,
             Some(Weapon::TwinDaggers) => 11.0,
             Some(Weapon::Staff) => 18.0,
+            Some(Weapon::Greatsword) => 22.0,
+            Some(Weapon::Katana) => 20.0,
+            Some(Weapon::WarStaff) => 18.0,
+            Some(Weapon::Greatshield) => 17.0,
+            Some(Weapon::Kusarigama) => 12.0,
+            Some(Weapon::Nunchucks) => 10.0,
+            Some(Weapon::OmniRifle) => 14.0,
             _ => 2.5,
         };
         let pt = match m {
-            Motion::Kick | Motion::Sweep | Motion::Dive | Motion::Stomp => add(r.fl.ankle, dir(r.fl.shin_deg), 3.0),
-            _ => add(r.fa.hand, dir(r.fa.fore_deg + p.weapon), reach),
+            Kick | Sweep | Dive | Stomp | LegSweep | SlideKick | CometKick | RoundKick | QuakeStomp => add(r.fl.ankle, dir(r.fl.shin_deg), 3.0),
+            ShieldUp | ShieldRush | ShieldDrop => add(r.ba.hand, dir(r.ba.fore_deg), 5.0),
+            _ => add(r.fa.hand, dir(r.fa.fore_deg + p.weapon), reach * w.map(weapon_scale).unwrap_or(1.0)),
         };
+        // whole-body rolls turn the strike too
+        let (sn, cs) = p.spin.to_radians().sin_cos();
+        let (dx, dy) = (pt.0 - MIDDLE.0, pt.1 - MIDDLE.1);
+        let pt = (MIDDLE.0 + dx * cs - dy * sn, MIDDLE.1 + dx * sn + dy * cs);
         let middle = world_to_sprite((0.0, 0.0));
         ((pt.0 - middle.0) / PX_PER_UNIT, (pt.1 - middle.1) / PX_PER_UNIT)
     }
 
     /// Every melee strike's weapon, fist or foot lands inside the attack's
-    /// real hitbox (`core/src/classes.rs`), for every class. If you edit a
-    /// pose or a hitbox and this fails, the message says which one is off.
+    /// real hitbox (`core/src/classes.rs`), for every class and advanced
+    /// class. If you edit a pose or a hitbox and this fails, the message
+    /// says which one is off.
     #[test]
     fn strikes_land_in_their_hitboxes() {
-        use galebound_core::classes::{attack_def, AttackKind::*};
         let looks = [Appearance { body: 0, ..Default::default() }, Appearance { body: 1, ..Default::default() }];
         let mut off = Vec::new();
-        for &c in EVERY_CLASS {
-            let w = Some(c.info().weapon);
-            for k in [LightNeutral, LightSide, LightDown, AirNeutral, AirSide, AirDown, HeavyNeutral, HeavySide, HeavyDown, AirHeavyNeutral, AirHeavyDown] {
-                let d = attack_def(c, k);
+        for (class, job) in owners() {
+            let w = Some(job.map(|j| j.info().weapon).unwrap_or(class.info().weapon));
+            for k in EVERY_KIND {
+                let d = galebound_core::classes::attack_for(class, job, k);
                 if d.hw <= 0.0 || d.both_sides {
                     continue; // projectiles and all-round bursts
                 }
-                let m = motion_for(c, k);
+                let m = motion_for(class, job, k);
                 let (x0, x1) = (d.hx - d.hw * 0.25 - 4.0, d.hx + d.hw * 0.75 + 4.0);
                 let (y0, y1) = (d.hy - d.hh * 0.5 - 4.0, d.hy + d.hh * 0.5 + 4.0);
                 for look in &looks {
                     let (x, y) = strike_point(look, w, m);
                     if !(x >= x0 && x <= x1 && y >= y0 && y <= y1) {
                         off.push(format!(
-                            "{:?} {:?} ({:?} pose): strike lands at ({:.0}, {:.0}) but the hitbox is x {:.0}..{:.0}, y {:.0}..{:.0}",
-                            c, k, m, x, y, x0, x1, y0, y1
+                            "{:?} {:?} {:?} ({:?} pose): strike lands at ({:.0}, {:.0}) but the hitbox is x {:.0}..{:.0}, y {:.0}..{:.0}",
+                            class, job, k, m, x, y, x0, x1, y0, y1
                         ));
                     }
                 }
@@ -2598,12 +2920,26 @@ mod tests {
         }
     }
 
+    /// Every ability has a move of its own, buffs and heals included, and
+    /// no two classes share how they stand, run or strike.
     #[test]
-    fn every_attack_kind_has_a_motion() {
-        use galebound_core::classes::AttackKind::*;
-        for &c in EVERY_CLASS {
-            for k in [LightNeutral, LightSide, LightDown, AirNeutral, AirSide, AirDown, HeavyNeutral, HeavySide, HeavyDown, AirHeavyNeutral, AirHeavyDown] {
-                let _ = motion_for(c, k);
+    fn every_class_moves_its_own_way() {
+        for s in galebound_core::skills::SKILLS {
+            assert!(crate::moves::skill_motion(s.id).is_some(), "{} has no move in moves.rs (skill_motion)", s.id);
+        }
+        let look = Appearance::default();
+        let weapon = |(c, j): &(ClassId, Option<Job>)| Some(j.map(|j| j.info().weapon).unwrap_or(c.info().weapon));
+        let all = owners();
+        for (i, a) in all.iter().enumerate() {
+            for b in &all[..i] {
+                for anim in [Anim::Idle, Anim::Run] {
+                    let (p, q) = (final_pose(&look, weapon(a), anim, 1), final_pose(&look, weapon(b), anim, 1));
+                    let apart = (p.lean - q.lean).abs() + (p.front_arm.swing - q.front_arm.swing).abs() + (p.back_arm.swing - q.back_arm.swing).abs();
+                    assert!(apart > 6.0, "{:?} and {:?} have the same {:?}", a, b, anim);
+                }
+                let shared = EVERY_KIND.iter().filter(|&&k| motion_for(a.0, a.1, k) == motion_for(b.0, b.1, k)).count();
+                let most = if a.0 == b.0 { 9 } else { 6 };
+                assert!(shared <= most, "{:?} and {:?} share {} of 11 attacks", a, b, shared);
             }
         }
     }
@@ -2613,6 +2949,7 @@ mod tests {
 #[cfg(test)]
 mod sheet {
     use super::*;
+    use crate::moves::motion_for;
     use galebound_core::classes::ClassId;
 
     /// Draws every class in every pose into `pose_preview.png` (run it with
@@ -2629,6 +2966,26 @@ mod sheet {
     /// Draws stance_preview.png: every weapon's guard and attack frames,
     /// one weapon per row. Run with
     /// `cargo test -p galebound stance_preview -- --ignored`.
+    /// Clothes that suit each class, so the previews are easy to tell apart.
+    fn preview_outfit(class: ClassId, job: Option<galebound_core::jobs::Job>) -> Appearance {
+        use galebound_core::appearance::{HAIR_COLORS, SKIN_TONES};
+        let i = job.map(|j| 7 + j as u8).unwrap_or(class as u8);
+        Appearance {
+            body: i % 2,
+            hair: [0, 1, 6, 8, 2, 3, 5, 6, 4, 9, 7, 2, 10, 11, 12, 1, 3, 13, 5, 0][i as usize % 20],
+            hair_color: (i * 3 + 1) % HAIR_COLORS.len() as u8,
+            face: i % 6,
+            top: 1 + (i * 2) % 7,
+            top_dye: (i * 5 + 1) % 10,
+            bottom: 1 + (i * 3) % 6,
+            bottom_dye: (i * 7 + 4) % 10,
+            shoes: 1 + i % 5,
+            skin: (i * 3) % SKIN_TONES.len() as u8,
+            ..Default::default()
+        }
+        .sanitized()
+    }
+
     #[test]
     #[ignore]
     fn stance_preview() {
@@ -2652,8 +3009,8 @@ mod sheet {
             let shots: Vec<(Anim, u8)> = {
                 let m = if stance_for(weapon, Anim::Attack(Motion::Jab), 1).is_some() { melee } else { ranged };
                 let mut v = vec![(Anim::Battle, 0u8)];
-                v.extend((0..4).map(|f| (Anim::Attack(m[0]), f)));
-                v.extend(m[1..].iter().map(|&x| (Anim::Attack(x), 1)));
+                v.extend((0..4).map(|f| (Anim::Attack(m[0]), f * 2 + 1)));
+                v.extend(m[1..].iter().map(|&x| (Anim::Attack(x), crate::moves::HIT_FRAME)));
                 v
             };
             legend.push_str(&format!("row {}: {:?} - ", r + 1, weapon));
@@ -2676,7 +3033,7 @@ mod sheet {
                         img[k..k + 4].copy_from_slice(&bg);
                     }
                 }
-                let name = stance_for(weapon, anim, frame).map(|s| s.name).unwrap_or("animation book");
+                let name = stance_for(weapon, anim, if matches!(anim, Anim::Attack(_)) { frame / 2 } else { frame }).map(|s| s.name).unwrap_or("animation book");
                 legend.push_str(&format!("{}{}", if c > 0 { ", " } else { "" }, name));
                 let sprite = render(&look, Some(weapon), anim, frame);
                 let shift = feet_x - FEET_X;
@@ -2763,7 +3120,7 @@ mod sheet {
                     let k = kinds[c - plain.len()];
                     let d = attack_def(class, k);
                     let hb = if d.hw > 0.0 && d.hh > 0.0 { Some(d) } else { None };
-                    (Anim::Attack(motion_for(class, k)), 1, hb)
+                    (Anim::Attack(motion_for(class, None, k)), crate::moves::HIT_FRAME, hb)
                 };
                 let shift = feet_x - FEET_X;
                 if let Some(d) = &hitbox {
@@ -2805,6 +3162,63 @@ mod sheet {
         std::fs::write(&path, crate::pixel::png_rgba(sw as u32, sh as u32, &big)).unwrap();
         println!("wrote {}", path);
     }
+    /// Draws every class's own moves as film strips: one picture per class in
+    /// the folder `moves_preview` (run it with preview-moves.bat). Each row
+    /// is one animation, left to right.
+    #[test]
+    #[ignore]
+    fn moves_preview() {
+        use galebound_core::classes::{AttackKind::*, EVERY_CLASS};
+        let dir = std::env::var("GB_PREVIEW").unwrap_or("moves_preview".into());
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut list: Vec<(String, ClassId, Option<galebound_core::jobs::Job>)> = EVERY_CLASS.iter().map(|&c| (format!("{:?}", c), c, None)).collect();
+        list.extend(galebound_core::jobs::ALL_JOBS.iter().map(|&j| (format!("{:?}", j), j.info().base, Some(j))));
+        let mut index = String::new();
+        for (n, (name, class, job)) in list.iter().enumerate() {
+            let look = preview_outfit(*class, *job);
+            let w = Some(job.map(|j| j.info().weapon).unwrap_or(class.info().weapon));
+            let mut rows = vec![Anim::Idle, Anim::Battle, Anim::Run, Anim::JumpUp, Anim::Fall, Anim::AirJump, Anim::Dodge];
+            let mut names: Vec<String> = rows.iter().map(|a| format!("{:?}", a)).collect();
+            for k in [LightNeutral, LightSide, LightDown, AirNeutral, AirSide, AirDown, HeavyNeutral, HeavySide, HeavyDown, AirHeavyNeutral, AirHeavyDown] {
+                rows.push(Anim::Attack(motion_for(*class, *job, k)));
+                names.push(format!("{:?} {:?}", k, motion_for(*class, *job, k)));
+            }
+            for s in galebound_core::skills::SKILLS.iter().filter(|s| s.class == *class && s.job == *job) {
+                if let Some(m) = crate::moves::skill_motion(s.id) {
+                    rows.push(Anim::Attack(m));
+                    names.push(format!("{} {:?}", s.id, m));
+                }
+            }
+            let (w_px, h_px) = (SIZE * 8, HEIGHT * rows.len() as i32);
+            let mut out = vec![0u8; (w_px * h_px * 4) as usize];
+            for y in 0..h_px {
+                for x in 0..w_px {
+                    let on = y % HEIGHT == FEET_Y || x % SIZE == SIZE - 1 || y % HEIGHT == HEIGHT - 1;
+                    let c: Px = if on { [150, 164, 180, 255] } else { [206, 220, 234, 255] };
+                    let i = ((y * w_px + x) * 4) as usize;
+                    out[i..i + 4].copy_from_slice(&c);
+                }
+            }
+            for (r, &a) in rows.iter().enumerate() {
+                for f in 0..a.frames() {
+                    let c = render(&look, w, a, f);
+                    for y in 0..HEIGHT {
+                        for x in 0..SIZE {
+                            let p = c.get(x, y);
+                            if p[3] > 0 {
+                                let i = (((r as i32 * HEIGHT + y) * w_px + f as i32 * SIZE + x) * 4) as usize;
+                                out[i..i + 4].copy_from_slice(&p);
+                            }
+                        }
+                    }
+                }
+            }
+            std::fs::write(format!("{}/{:02}_{}.png", dir, n, name), crate::pixel::png_rgba(w_px as u32, h_px as u32, &out)).unwrap();
+            index.push_str(&format!("{:02}_{}: {}\n", n, name, names.join(", ")));
+        }
+        std::fs::write(format!("{}/rows.txt", dir), index).unwrap();
+    }
+
     #[test]
     #[ignore]
     fn sheet_export() {

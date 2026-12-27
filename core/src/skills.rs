@@ -24,7 +24,8 @@ pub enum SkillFx {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SkillEffect {
     /// An empowered attack built on one of the class's moves (`anim`).
-    /// With `proj`, `damage` goes to the projectiles instead of a melee hitbox.
+    /// With `proj`, `damage` goes to the projectiles instead of a melee hitbox,
+    /// and `hits` above 1 fires that many times, one after another.
     Strike {
         anim: AttackKind,
         damage: f32,
@@ -420,8 +421,8 @@ pub const SKILLS: &[SkillDef] = &[
         level: 10,
         mp: 10.0,
         cooldown: 5.0,
-        desc: "A trick shot that punches through every monster in a line.",
-        effect: shot(LightSide, 26.0, pr(1500.0, 0.0, 16.0, 6.0, 0.7, true, 1, 0.0, 0.0, ProjStyle::Bullet), (300.0, -180.0)),
+        desc: "A trick shot without even looking. The bullet bounces from monster to monster and can hit 5 of them.",
+        effect: shot(LightSide, 26.0, pr(1500.0, 0.0, 16.0, 6.0, 0.7, false, 1, 0.0, 0.0, ProjStyle::Bullet), (300.0, -180.0)),
         fx: SkillFx::Impact,
     },
     SkillDef {
@@ -613,8 +614,8 @@ pub const SKILLS: &[SkillDef] = &[
         level: 30,
         mp: 24.0,
         cooldown: 7.0,
-        desc: "Fire five silver bolts in a fan. Each one pierces.",
-        effect: SkillEffect::Strike { anim: HeavySide, damage: 22.0, hits: 1, reach: 1.0, both_sides: false, lunge: None, kb: Some((300.0, -200.0)), crit_bonus: 0.0, invuln: false, proj: Some(pr(1700.0, 0.0, 30.0, 6.0, 0.8, true, 5, 200.0, 0.0, ProjStyle::Arrow)) },
+        desc: "Pump five silver bolts into your target, one after another. Every bolt hits harder than the last.",
+        effect: SkillEffect::Strike { anim: HeavySide, damage: 22.0, hits: 5, reach: 1.0, both_sides: false, lunge: None, kb: Some((90.0, -60.0)), crit_bonus: 0.0, invuln: false, proj: Some(pr(1700.0, 0.0, 30.0, 6.0, 0.8, false, 1, 0.0, 0.0, ProjStyle::Arrow)) },
         fx: SkillFx::Holy,
     },
     SkillDef {
@@ -739,14 +740,14 @@ pub const SKILLS: &[SkillDef] = &[
     },
     SkillDef {
         id: "suppressing_fire",
-        name: "Suppressing Fire",
+        name: "Vantage Point",
         class: Gunslinger,
         job: Some(Job::Sniper),
         level: 40,
         mp: 30.0,
         cooldown: 10.0,
-        desc: "Rake the area with six piercing rounds.",
-        effect: SkillEffect::Strike { anim: HeavyNeutral, damage: 24.0, hits: 1, reach: 1.0, both_sides: false, lunge: None, kb: Some((220.0, -120.0)), crit_bonus: 0.0, invuln: false, proj: Some(pr(2000.0, 0.0, 16.0, 6.0, 0.8, true, 6, 180.0, 0.0, ProjStyle::Bullet)) },
+        desc: "Spring backward out of trouble and fire one heavy round at whatever was chasing you. Nothing can hurt you mid-leap, and it has +25% crit chance.",
+        effect: SkillEffect::Strike { anim: HeavyNeutral, damage: 88.0, hits: 1, reach: 1.0, both_sides: false, lunge: Some((-560.0, -400.0)), kb: Some((620.0, -260.0)), crit_bonus: 25.0, invuln: true, proj: Some(pr(2200.0, 0.0, 24.0, 8.0, 0.8, false, 1, 0.0, 0.0, ProjStyle::Bullet)) },
         fx: SkillFx::Impact,
     },
 ];

@@ -3,7 +3,13 @@
 This guide is for changing how characters stand, run and fight. You don't
 need to know much Rust: a pose is a list of angles, and you change numbers.
 
-## Two places poses come from
+## Three places poses come from
+
+- **The move book** (`src/moves.rs`) is what makes each class look like
+  itself: how it stands, runs, jumps, falls, dodges and double jumps, and
+  nearly every attack and ability. **Start here.** An attack is four key
+  poses (wind-up, hit, follow-through, settle) and the game draws the
+  frames in between. The top of the file explains how to read a key pose.
 
 - **Fighting stances** (`src/stances.rs`) cover the battle stance and the
   ground attacks of each of the 18 weapons. A stance says *where the body
@@ -11,16 +17,17 @@ need to know much Rust: a pose is a list of angles, and you change numbers.
   game folds the arms and legs until they reach those spots. They came
   from the weapon sprite sheets, so each weapon guards and swings in its
   own way.
-- **The animation book** (`src/poses.rs`) covers everything else: standing,
-  talking, running, jumping, climbing, getting hurt, and the attacks that
-  leave the ground or strike with a leg. A pose here is a list of angles.
+- **The animation book** (`src/poses.rs`) covers what everyone shares: talking,
+  climbing, getting hurt and guarding, plus a few old attacks. A pose here is a list of angles.
 
-If a weapon has a stance for a frame it wins; otherwise the animation book
-is used. `attack_stances` in `src/charsprite.rs` says which stance each
+For an attack the move book is used first, then the weapon's stance, then
+the animation book. `attack_stances` in `src/charsprite.rs` says which stance each
 frame of an attack uses, and `stance_set` says which six stances a weapon
 has.
 
-To see them, run `preview-poses.bat`, or
+To see every move of every class, run `preview-moves.bat`: it draws film
+strips into `moves_preview` (one picture per class) and all the effects into
+`effects_preview.png`. To see the stances, run `preview-poses.bat`, or
 `cargo test -p galebound stance_preview -- --ignored`, which writes
 `stance_preview.png` with every weapon on its own row and
 `stance_preview.txt` saying what each square is.
@@ -31,10 +38,14 @@ To see them, run `preview-poses.bat`, or
 |---|---|
 | A weapon's guard, wind-up or strike | `src/stances.rs` |
 | Which stance an attack frame uses | `attack_stances` in `src/charsprite.rs` |
-| Any other pose or animation (idle, run, jump, kicks, air attacks) | `src/poses.rs` |
+| A class's idle, habit, run, jump, fall, dodge or double jump | its `Body` in `src/moves.rs` |
+| An attack or ability | `keys` in `src/moves.rs` |
+| Slashes, impacts and shockwaves of a class | `style` in `src/flourish.rs` |
+| Talking, climbing, getting hurt | `src/poses.rs` |
 | How long the battle stance lasts after a fight | `BATTLE_STANCE_SECONDS` at the top of `src/poses.rs` |
 | Where an attack hits, how hard, how fast | `core/src/classes.rs` (`attack_def_raw`) |
-| Which pose each class uses for each attack | `motion_for` near the top of `src/charsprite.rs` |
+| Which move each class uses for each attack | `motion_for` in `src/moves.rs` |
+| Which move an ability uses | `skill_motion` in `src/moves.rs` |
 | How a body, hair, clothes or weapon is drawn | `src/charsprite.rs` (more advanced) |
 | Body proportions (head size, leg and arm length) | constants at the top of `src/charsprite.rs` |
 | The guard / block animation | `block()` in `src/poses.rs` |
@@ -74,26 +85,31 @@ pub const STAND: Pose = Pose {
 
 ### Small examples
 
-- Arms hang wider when idle: in `idle()` change `front_arm: limb(4.0 - breathe, ...)`
-  to `limb(10.0 - breathe, ...)`.
+- The Vanguard leans back more when idle: in `VANGUARD` in `src/moves.rs`,
+  change the first number of `idle: k(-2.0, ...)` to `-8.0`.
 - A more aggressive battle stance: in `GUARD`, change `lean: 5.0` to `lean: 10.0`.
 - Battle stance lasts longer: set `BATTLE_STANCE_SECONDS` to `8.0`.
 
 ## Frames
 
 Each animation has a set number of frames (`Anim::frames` in
-`charsprite.rs`): idle and battle 4, run 8, attacks 4. Attack frames are:
+`charsprite.rs`): battle, jump, fall and dodge 4; idle, run, double jump and
+attacks 8. You only write the four key poses of an attack:
 
-| Frame | Meaning |
+| Key pose | Meaning |
 |---|---|
 | 0 | wind-up |
 | 1 | **the hit** (this is when the hitbox is live) |
 | 2 | follow-through |
 | 3 | settling back |
 
+The game makes 8 frames out of them (`TWEEN` in `src/moves.rs`), with the hit
+on frame 3.
+
 ## Lining strikes up with hitboxes
 
-Attacks can have an `aim`: a spot the front arm and weapon point at,
+Attacks can have an `aim` (`.aim(x, y)` in the move book): a spot the front
+arm and weapon point at,
 measured from the character's middle in the same units as the hitboxes in
 `core/src/classes.rs` (x forward, y down). For example the jab uses
 `aim: Some((40.0, -8.0))`: 40 in front, 8 above the middle. Kicks and
@@ -127,9 +143,10 @@ leg angles) so the weapon still lands inside it.
 1. Add a name to `enum Motion` in `src/charsprite.rs`.
 2. Add it to the **end** of `MOTIONS` in `src/online.rs` (so other players
    see it; the end keeps older games working).
-3. Add its 4 frames in `attack()` in `src/poses.rs` (copy a similar one).
-4. Use it for a class in `motion_for` in `src/charsprite.rs`.
-5. Run `preview-poses.bat`.
+3. Add its 4 key poses in `keys` in `src/moves.rs` (copy a similar one).
+4. Use it for a class in `motion_for`, or for an ability in `skill_motion`,
+   both in `src/moves.rs`.
+5. Run `preview-moves.bat`.
 
 ## Chibi proportions (0.18.0)
 

@@ -43,8 +43,13 @@
 //! 3. When you're happy, build the game as usual.
 //!
 //! Each animation has a fixed number of frames (`Anim::frames` in
-//! `charsprite.rs`). Attacks always have 4: 0 = wind-up, 1 = the hit,
-//! 2 = follow-through, 3 = settling back.
+//! `charsprite.rs`). Attacks here always have 4 key poses: 0 = wind-up,
+//! 1 = the hit, 2 = follow-through, 3 = settling back. The game draws
+//! in-between frames to make 8.
+//!
+//! **Since 0.19.0 the moves that belong to one class** (how it stands, runs,
+//! jumps, dodges and most of its attacks) are in `moves.rs`. This file keeps
+//! the poses everybody shares.
 
 use crate::charsprite::{Anim, Motion};
 use galebound_core::classes::Weapon;
@@ -79,25 +84,6 @@ pub enum Plant {
     Air,
 }
 
-/// Where a motion streak (the white "whoosh" on the sprite) is centred.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum SwooshAt {
-    Shoulder,
-    Hip,
-}
-
-/// A white motion streak sweeping from angle `from` to angle `to`.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Swoosh {
-    pub from: f32,
-    pub to: f32,
-    pub at: SwooshAt,
-}
-
-const fn swoosh(from: f32, to: f32, at: SwooshAt) -> Option<Swoosh> {
-    Some(Swoosh { from, to, at })
-}
-
 /// A complete body pose. Most poses only change a few fields and copy the
 /// rest from another pose with `..STAND`.
 #[derive(Clone, Copy, Debug)]
@@ -106,6 +92,8 @@ pub struct Pose {
     pub lean: f32,
     /// Raise the whole body this many pixels (little hops).
     pub lift: f32,
+    /// Move the whole body forward this many pixels.
+    pub shift: f32,
     pub plant: Plant,
     pub front_leg: Limb,
     pub back_leg: Limb,
@@ -126,11 +114,16 @@ pub struct Pose {
     pub mouth: bool,
     /// Pained face.
     pub hurt: bool,
-    pub swoosh: Option<Swoosh>,
     /// Force the front foot to this angle (kicks), instead of automatic.
     pub front_foot: Option<f32>,
     /// The same for the back foot: how far the heel is lifted, in degrees.
     pub back_foot: Option<f32>,
+    /// Roll the whole body forward by this many degrees (flips and rolls).
+    pub spin: f32,
+    /// Show the other side of the character (twirls).
+    pub turn: bool,
+    /// The back hand is holding a bowstring back.
+    pub draw: bool,
 }
 
 /// Plain standing, arms hanging, weapon pointing down. Every other pose
@@ -138,6 +131,7 @@ pub struct Pose {
 pub const STAND: Pose = Pose {
     lean: 2.0,
     lift: 0.0,
+    shift: 0.0,
     plant: Plant::Lowest,
     front_leg: limb(5.0, 6.0),
     back_leg: limb(-5.0, 5.0),
@@ -151,9 +145,11 @@ pub const STAND: Pose = Pose {
     blink: false,
     mouth: false,
     hurt: false,
-    swoosh: None,
     back_foot: None,
     front_foot: None,
+    spin: 0.0,
+    turn: false,
+    draw: false,
 };
 
 /// Fists-up fighting guard (brawlers and dagger users).
@@ -185,48 +181,6 @@ fn uses_fists(weapon: Option<Weapon>) -> bool {
 }
 
 // =================================================================== everyday poses
-
-/// Relaxed standing (not fighting): arms down, weapon lowered.
-/// Frames 1 and 2 breathe in slightly.
-fn idle(frame: usize, weapon: Option<Weapon>) -> Pose {
-    let breathe = if frame == 1 || frame == 2 { 1.0 } else { 0.0 };
-    // the hair settles and lifts a touch with each breath; frame 3 blinks
-    let sway = [0.0, 0.08, 0.16, -0.04][frame % 4];
-    let mut p = Pose {
-        hair_lift: sway,
-        hair_trail: sway * 0.5,
-        blink: frame == 3,
-        front_leg: limb(5.0, 6.0 + breathe * 3.0),
-        back_leg: limb(-5.0, 5.0 + breathe * 3.0),
-        front_arm: limb(4.0 - breathe, 12.0 + breathe * 3.0),
-        back_arm: limb(-6.0 + breathe, 10.0 + breathe * 3.0),
-        ..STAND
-    };
-    match weapon {
-        // blade or club held low, tip toward the ground in front
-        Some(Weapon::SwordShield) | Some(Weapon::WoodSword) | Some(Weapon::Club) | Some(Weapon::Stick) => {
-            p.front_arm = limb(8.0, 14.0 + breathe * 3.0);
-            p.weapon = 6.0;
-        }
-        // both daggers point down
-        Some(Weapon::TwinDaggers) => {
-            p.weapon = 2.0;
-            p.back_weapon = 2.0;
-        }
-        // bow held upright at the side
-        Some(Weapon::Bow) => {
-            p.front_arm = limb(10.0, 16.0 + breathe * 3.0);
-            p.weapon = 62.0;
-        }
-        // staff held upright like a walking stick
-        Some(Weapon::Staff) => {
-            p.front_arm = limb(14.0, 34.0 + breathe * 3.0);
-            p.weapon = 128.0;
-        }
-        _ => {}
-    }
-    p
-}
 
 /// Battle stance (shown for a few seconds after attacking or being hit).
 /// The knees dip and the arms rise on frames 1 and 2.
@@ -304,107 +258,6 @@ fn talk(frame: usize) -> Pose {
     Pose { front_arm: limb(24.0, 55.0 + (frame % 2) as f32 * 25.0), mouth: frame % 2 == 0, ..STAND }
 }
 
-/// Run cycle: deep knee lift, straight push-off leg, fists up, forward lean.
-fn run(frame: usize) -> Pose {
-    // Front leg swing and knee bend for each of the 8 frames.
-    // The back leg uses the same table, half a cycle later.
-    const SWING: [f32; 8] = [35.0, 22.0, 5.0, -15.0, -32.0, -18.0, 15.0, 40.0];
-    const KNEE: [f32; 8] = [12.0, 22.0, 25.0, 35.0, 55.0, 105.0, 100.0, 45.0];
-    let f = frame;
-    let b = (f + 4) % 8;
-    Pose {
-        lean: 14.0,
-        lift: if f == 3 || f == 7 { 1.5 } else { 0.0 },
-        front_leg: limb(SWING[f], KNEE[f]),
-        back_leg: limb(SWING[b], KNEE[b]),
-        // arms swing opposite to the legs
-        front_arm: limb(-SWING[f] * 0.9 + 12.0, 100.0),
-        back_arm: limb(-SWING[b] * 0.9 + 12.0, 100.0),
-        weapon: 40.0,
-        back_weapon: 60.0,
-        hair_trail: 1.0,
-        hair_lift: if f % 4 == 3 { 0.25 } else { 0.1 },
-        ..STAND
-    }
-}
-
-fn jump_up(frame: usize) -> Pose {
-    let base = Pose { plant: Plant::Air, hair_trail: 0.2, weapon: 60.0, back_weapon: 60.0, ..STAND };
-    if frame == 0 {
-        // take-off: front knee tucked, arms thrown up
-        Pose {
-            lean: 6.0,
-            front_leg: limb(55.0, 95.0),
-            back_leg: limb(-5.0, 50.0),
-            front_arm: limb(60.0, 80.0),
-            back_arm: limb(-35.0, 60.0),
-            hair_lift: -0.4,
-            ..base
-        }
-    } else {
-        // rising: both knees tucked
-        Pose {
-            lean: 8.0,
-            front_leg: limb(70.0, 115.0),
-            back_leg: limb(35.0, 105.0),
-            front_arm: limb(40.0, 115.0),
-            back_arm: limb(20.0, 110.0),
-            hair_lift: 0.3,
-            ..base
-        }
-    }
-}
-
-fn fall(frame: usize) -> Pose {
-    let base = Pose { plant: Plant::Air, hair_trail: 0.3, weapon: 60.0, back_weapon: 60.0, ..STAND };
-    if frame == 0 {
-        Pose {
-            lean: 4.0,
-            front_leg: limb(25.0, 45.0),
-            back_leg: limb(-15.0, 35.0),
-            front_arm: limb(80.0, 30.0),
-            back_arm: limb(-70.0, 25.0),
-            hair_lift: 0.8,
-            ..base
-        }
-    } else {
-        // arms out for balance before landing
-        Pose {
-            lean: 2.0,
-            front_leg: limb(12.0, 22.0),
-            back_leg: limb(-10.0, 15.0),
-            front_arm: limb(100.0, 20.0),
-            back_arm: limb(-90.0, 20.0),
-            hair_lift: 1.0,
-            ..base
-        }
-    }
-}
-
-fn dodge(frame: usize) -> Pose {
-    let base = Pose { hair_trail: 1.2, weapon: 60.0, back_weapon: 60.0, ..STAND };
-    if frame == 0 {
-        Pose {
-            lean: 28.0,
-            front_leg: limb(55.0, 85.0),
-            back_leg: limb(-35.0, 40.0),
-            front_arm: limb(-50.0, 40.0),
-            back_arm: limb(-70.0, 30.0),
-            ..base
-        }
-    } else {
-        Pose {
-            lean: 22.0,
-            front_leg: limb(40.0, 70.0),
-            back_leg: limb(-45.0, 30.0),
-            front_arm: limb(-40.0, 50.0),
-            back_arm: limb(-60.0, 40.0),
-            blink: true,
-            ..base
-        }
-    }
-}
-
 fn hurt() -> Pose {
     Pose {
         lean: -14.0,
@@ -444,7 +297,6 @@ fn climb(frame: usize) -> Pose {
 
 /// Attacks: frame 0 = wind-up, 1 = the hit, 2 = follow-through, 3 = settle.
 fn attack(m: Motion, f: usize, weapon: Option<Weapon>) -> Pose {
-    use SwooshAt::*;
     let hit = f == 1 || f == 2;
     // Every attack starts from the guard, shouts on the hit, and lines the
     // weapon up with the arm while striking.
@@ -462,7 +314,6 @@ fn attack(m: Motion, f: usize, weapon: Option<Weapon>) -> Pose {
                     front_arm: if f == 1 { limb(84.0, 4.0) } else { limb(80.0, 10.0) },
                     back_arm: limb(40.0, 130.0),
                     aim: if m == Motion::Jab { Some((40.0, -8.0)) } else { None },
-                    swoosh: if f == 1 { swoosh(60.0, 100.0, Shoulder) } else { None },
                     ..base
                 },
                 _ => Pose { lean: 6.0, front_arm: limb(45.0, 90.0), back_arm: limb(42.0, 128.0), ..base },
@@ -484,7 +335,6 @@ fn attack(m: Motion, f: usize, weapon: Option<Weapon>) -> Pose {
                 front_arm: limb(88.0 - ff * 2.0, 2.0 + ff * 2.0),
                 back_arm: limb(-30.0, 30.0),
                 aim: Some((48.0, -2.0)),
-                swoosh: if f == 1 { swoosh(60.0, 110.0, Shoulder) } else { None },
                 ..base
             },
             _ => Pose {
@@ -513,7 +363,6 @@ fn attack(m: Motion, f: usize, weapon: Option<Weapon>) -> Pose {
                 back_leg: limb(-5.0, 115.0),
                 front_arm: limb(40.0, 60.0),
                 back_arm: limb(-50.0, 40.0),
-                swoosh: if f == 1 { swoosh(40.0, 100.0, Hip) } else { None },
                 ..base
             },
             _ => Pose {
@@ -543,7 +392,6 @@ fn attack(m: Motion, f: usize, weapon: Option<Weapon>) -> Pose {
                 back_arm: limb(30.0, 100.0),
                 aim: Some((30.0, -28.0)),
                 hair_lift: 0.5,
-                swoosh: if f == 1 { swoosh(90.0, 165.0, Shoulder) } else { None },
                 ..base
             },
             _ => Pose { lean: 2.0, front_arm: limb(100.0, 60.0), back_arm: limb(40.0, 120.0), ..base },
@@ -559,7 +407,6 @@ fn attack(m: Motion, f: usize, weapon: Option<Weapon>) -> Pose {
                 front_arm: limb(a, bend),
                 back_arm: limb(b, bend),
                 aim: if f == 1 { Some((32.0, -14.0)) } else { None },
-                swoosh: if f == 1 { swoosh(30.0, 170.0, Shoulder) } else { None },
                 ..base
             }
         }
@@ -573,7 +420,6 @@ fn attack(m: Motion, f: usize, weapon: Option<Weapon>) -> Pose {
                     front_arm: limb(50.0 - ff * 7.0, 0.0),
                     back_arm: limb(30.0, 10.0),
                     aim: Some((12.0, 32.0)),
-                    swoosh: if f == 1 { swoosh(40.0, 170.0, Shoulder) } else { None },
                     ..air
                 },
                 _ => Pose { lean: 6.0, front_arm: limb(60.0, 60.0), back_arm: limb(40.0, 60.0), ..air },
@@ -590,14 +436,12 @@ fn attack(m: Motion, f: usize, weapon: Option<Weapon>) -> Pose {
                     front_arm: limb(86.0, 4.0),
                     back_arm: limb(38.0, 132.0),
                     aim: Some((40.0, -8.0)),
-                    swoosh: swoosh(70.0, 96.0, Shoulder),
                     ..stance
                 },
                 2 => Pose {
                     lean: 12.0,
                     front_arm: limb(30.0, 130.0),
                     back_arm: limb(86.0, 6.0),
-                    swoosh: swoosh(70.0, 96.0, Shoulder),
                     ..stance
                 },
                 _ => Pose { lean: 4.0, front_arm: limb(45.0, 90.0), back_arm: limb(40.0, 120.0), ..base },
@@ -615,7 +459,6 @@ fn attack(m: Motion, f: usize, weapon: Option<Weapon>) -> Pose {
                     front_arm: limb(110.0, 50.0),
                     back_arm: limb(-80.0, 30.0),
                     hair_lift: 0.6,
-                    swoosh: if f == 1 { swoosh(110.0, 20.0, Hip) } else { None },
                     ..air
                 },
                 _ => Pose { lean: 2.0, front_leg: limb(40.0, 70.0), front_arm: limb(60.0, 80.0), back_arm: limb(-30.0, 60.0), ..air },
@@ -636,7 +479,6 @@ fn attack(m: Motion, f: usize, weapon: Option<Weapon>) -> Pose {
                 back_leg: limb(-30.0, 10.0),
                 front_arm: limb(60.0 - ff * 7.0, 0.0),
                 back_arm: limb(40.0, 10.0),
-                swoosh: if f == 1 { swoosh(40.0, 175.0, Shoulder) } else { None },
                 ..base
             },
             _ => Pose { lean: 8.0, front_arm: limb(70.0, 50.0), back_arm: limb(40.0, 80.0), ..base },
@@ -653,7 +495,6 @@ fn attack(m: Motion, f: usize, weapon: Option<Weapon>) -> Pose {
                     front_arm: limb(20.0, 130.0),
                     back_arm: limb(50.0, 120.0),
                     front_foot: Some(-15.0),
-                    swoosh: if f == 1 { swoosh(100.0, 140.0, Hip) } else { None },
                     ..kick
                 },
                 _ => Pose { lean: -2.0, front_leg: limb(80.0, 115.0), back_leg: limb(-6.0, 6.0), ..kick },
@@ -689,7 +530,6 @@ fn attack(m: Motion, f: usize, weapon: Option<Weapon>) -> Pose {
             back_arm: limb(-60.0, 30.0),
             front_foot: Some(10.0),
             hair_lift: 1.0,
-            swoosh: if f == 1 { swoosh(40.0, 90.0, Hip) } else { None },
             ..base
         },
         Motion::Rise => Pose {
@@ -701,9 +541,10 @@ fn attack(m: Motion, f: usize, weapon: Option<Weapon>) -> Pose {
             back_arm: limb(130.0, 30.0),
             weapon: 0.0,
             hair_lift: -0.6,
-            swoosh: if f <= 1 { swoosh(100.0, 180.0, Shoulder) } else { None },
             ..base
         },
+        // moves.rs has these
+        _ => base,
     };
     if weapon == Some(Weapon::Bow) && m != Motion::Shoot {
         p.weapon = 0.0;
@@ -732,15 +573,11 @@ pub fn pose_for(anim: Anim, frame: u8, weapon: Option<Weapon>) -> Pose {
     let f = frame as usize;
     let weapon = weapon.map(family);
     match anim {
-        Anim::Idle => idle(f, weapon),
         Anim::Battle => battle(f, weapon),
         Anim::Talk => talk(f),
-        Anim::Run => run(f),
-        Anim::JumpUp => jump_up(f),
-        Anim::Fall => fall(f),
-        Anim::Dodge => dodge(f),
         Anim::Hurt => hurt(),
-        Anim::Dead => STAND,
+        // the rest are in moves.rs, class by class
+        Anim::Idle | Anim::Run | Anim::JumpUp | Anim::Fall | Anim::AirJump | Anim::Dodge | Anim::Dead => STAND,
         Anim::Climb => climb(f),
         Anim::Block => block(f, weapon),
         Anim::Attack(m) => attack(m, f, weapon),

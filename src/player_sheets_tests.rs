@@ -84,12 +84,15 @@ fn check_sheet(sheet: &Canvas, o: &Outfit, what: &str) -> Vec<String> {
             // ...and grounded frames stand on the ground line
             if row.grounded() {
                 let lowest = (0..CELL).rev().find(|&y| (FEET_X - 14..FEET_X + 14).any(|x| solid(x, y))).unwrap_or(-1);
-                if !(FEET_Y - 3..=FEET_Y + 2).contains(&lowest) {
+                // some attacks are a leap or a hop, with a wind-up that may drag a blade
+                let (hop, dig) = if matches!(row, Row::Light | Row::Heavy) { (14, 4) } else { (3, 2) };
+                if !(FEET_Y - hop..=FEET_Y + dig).contains(&lowest) {
                     bad.push(format!("{}: lowest foot pixel at y {}, expected the ground at {}", at, lowest, FEET_Y));
                 }
             } else {
                 let lowest = (0..CELL).rev().find(|&y| (0..CELL).any(|x| solid(x, y))).unwrap_or(-1);
-                if lowest > FEET_Y + 2 {
+                // (a hanging sword tip may dip a little under the feet)
+                if lowest > FEET_Y + 6 {
                     bad.push(format!("{}: airborne frame reaches y {}, below the ground at {}", at, lowest, FEET_Y));
                 }
             }
@@ -152,7 +155,7 @@ fn layout_is_a_fixed_grid() {
     for o in OUTFITS.iter() {
         for row in [Row::Light, Row::Heavy] {
             for col in 0..COLS {
-                assert_eq!(cell_anim(o, row, col).1, col as u8);
+                assert_eq!(cell_anim(o, row, col).1, col as u8 * 2 + 1);
             }
         }
     }

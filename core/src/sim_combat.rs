@@ -185,6 +185,7 @@ impl Sim {
                         travelled: 0.0,
                         range: SKY_HEIGHT + 600.0,
                         blast: pd.spread.max(60.0),
+                        bounces: 0,
                     });
                     let seed = self.rng.next_u32();
                     self.zaps.push(Zap { fx: crate::save::FxCat::Skill, mine: team == Team::Player, a: start, b: V2::new(t.x, t.y + 30.0), life: 0.22, max_life: 0.22, seed, kind: ZapKind::Sky });
@@ -232,6 +233,7 @@ impl Sim {
                     travelled: 0.0,
                     range: d.len() + 400.0,
                     blast: pd.spread.max(120.0),
+                    bounces: 0,
                 });
                 true
             }
@@ -489,7 +491,7 @@ mod tests {
         let mut p = Projectile {
             fx: crate::save::FxCat::Weapon,
             team: Team::Player, pos: c, vel: V2::new(900.0, 0.0), w: 10.0, h: 4.0, gravity: 0.0, life: 1.0, max_life: 1.0, pierce: false, damage: 1.0, kb: V2::ZERO,
-            hitstun: 0.1, style: ProjStyle::Arrow, hit_ids: vec![], grounded: false, heavy: false, crit_bonus: 0.0, magic: false, travelled: 0.0, range: 760.0, blast: 0.0,
+            hitstun: 0.1, style: ProjStyle::Arrow, hit_ids: vec![], grounded: false, heavy: false, crit_bonus: 0.0, magic: false, travelled: 0.0, range: 760.0, bounces: 0, blast: 0.0,
         };
         s.aim_projectile(&mut p, 1.0);
         assert!(p.vel.y < -200.0, "arrow should angle up toward the flyer: {:?}", p.vel);
